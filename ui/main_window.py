@@ -20,10 +20,11 @@ from PySide6.QtWidgets import (
 )
 
 from core.errors import SubtitulosError, TranscripcionCanceladaError
-from core.models import Project, Segment, Style
+from core.models import EffectRef, Project, Segment, Style
 from core.project_io import load_project, save_project
 from core.timing import segment_classic, segment_tiktok
 from core.transcriber import transcribe_audio
+from ui.style_panel import StylePanel
 from ui.subtitle_list import SubtitleListWidget
 
 
@@ -127,10 +128,12 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(self.btn_cancel)
         self.root_layout.addLayout(top_bar)
 
-        # Área principal (lista de subtítulos; extensible para paneles en T11/T12)
+        # Área principal (lista de subtítulos y panel de estilos/efectos)
         self.main_content_layout = QHBoxLayout()
         self.subtitle_list = SubtitleListWidget(self)
+        self.style_panel = StylePanel(self)
         self.main_content_layout.addWidget(self.subtitle_list, stretch=2)
+        self.main_content_layout.addWidget(self.style_panel, stretch=1)
         self.root_layout.addLayout(self.main_content_layout, stretch=1)
 
         # Barra de progreso y estado
@@ -150,6 +153,9 @@ class MainWindow(QMainWindow):
         self.btn_transcribe.clicked.connect(self.start_transcription)
         self.btn_cancel.clicked.connect(self.cancel_transcription)
         self.subtitle_list.segments_changed.connect(self._on_segments_changed)
+        self.subtitle_list.segment_selected.connect(self._on_segment_selected)
+        self.style_panel.style_changed.connect(self._on_style_changed)
+        self.style_panel.effects_changed.connect(self._on_effects_changed)
 
     def set_media_path(self, path: Path) -> None:
         """Establece la ruta del audio/video activo en el proyecto."""
@@ -229,6 +235,22 @@ class MainWindow(QMainWindow):
 
     def _on_segments_changed(self, segments: list[Segment]) -> None:
         self.project.segments = segments
+
+    def _on_segment_selected(self, row: int) -> None:
+        if 0 <= row < len(self.project.segments):
+            seg = self.project.segments[row]
+            self.style_panel.set_effects(seg.effect_in, seg.effect_out)
+
+    def _on_style_changed(self, style: Style) -> None:
+        self.project.styles[style.id] = style
+
+    def _on_effects_changed(self, effect_in: EffectRef, effect_out: EffectRef) -> None:
+        row = self.subtitle_list.currentRow()
+        if 0 <= row < len(self.project.segments):
+            self.project.segments[row].effect_in = effect_in
+            self.project.segments[row].effect_out = effect_out
+            self.subtitle_list.set_segments(self.project.segments)
+            self.subtitle_list.selectRow(row)
 
     def _on_load_media_dialog(self) -> None:
         ruta, _ = QFileDialog.getOpenFileName(
