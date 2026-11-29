@@ -1,0 +1,68 @@
+"""Pruebas headless (offscreen) y estáticas para ui/main_window.py y ui/subtitle_list.py."""
+
+import ast
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from core.models import Project, Segment
+from ui.main_window import MainWindow
+
+
+def _get_app() -> QApplication:
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+
+def test_main_window_abre_y_guarda_carga_proyecto(tmp_path: Path) -> None:
+    """MainWindow debe abrir sin errores y permitir editar, guardar y cargar JSON."""
+    _get_app()
+    win = MainWindow()
+    win.set_media_path(Path("tests/fixtures/audio_limpio.wav"))
+    win.project.segments = [
+        Segment(id=1, start_ms=0, end_ms=1000, text="Hola"),
+        Segment(id=2, start_ms=1000, end_ms=2000, text="Mundo"),
+    ]
+    win.subtitle_list.set_segments(win.project.segments)
+    assert win.subtitle_list.rowCount() == 2
+
+    # Edición en tabla actualiza el modelo del proyecto
+    win.subtitle_list.item(0, 3).setText("Hola editado")
+    assert win.project.segments[0].text == "Hola editado"
+
+    proj_path = tmp_path / "ui_proyecto.json"
+    win.save_project_to_path(proj_path)
+    assert proj_path.exists()
+
+    win2 = MainWindow()
+    win2.load_project_from_path(proj_path)
+    assert isinstance(win2.project, Project)
+    assert win2.subtitle_list.rowCount() == 2
+    assert win2.project.segments[0].text == "Hola editado"
+
+    win.close()
+    win2.close()
+
+
+def test_ui_no_importa_faster_whisper_ni_subprocess() -> None:
+    """Regla 2 de GEMINI.md: ui/ NUNCA importa faster_whisper ni subprocess/ffmpeg."""
+    for py_file in Path("ui").glob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name not in ("faster_whisper", "subprocess"), (
+                        f"{py_file} importa {alias.name}"
+                    )
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("faster_whisper"), (
+                    f"{py_file} importa {node.module}"
+                )
+                assert not node.module.startswith("subprocess"), (
+                    f"{py_file} importa {node.module}"
+                )
