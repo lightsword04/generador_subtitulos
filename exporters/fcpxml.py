@@ -1,11 +1,11 @@
-"""Exportador de subtítulos a formato FCPXML para DaVinci Resolve Free."""
+"""Exportador de subtítulos a formato FCPXML 1.9 para DaVinci Resolve Free."""
 
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from core.models import Project
+from core.models import Project, Style
 from core.timing import prepare_segments_for_export
 from exporters.base import Exporter
 
@@ -31,20 +31,47 @@ def _ms_to_fcpxml_time(ms: int, fps: float) -> str:
     return f"{frames}/{fps_int}s"
 
 
+def _hex_to_fcpxml_rgba(hex_color: str) -> str:
+    """Convierte '#RRGGBB' o '#AARRGGBB' a cadena RGBA normalizada 'R G B A'."""
+    cleaned = hex_color.strip().lstrip("#")
+    if len(cleaned) == 6:
+        r, g, b = int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16)
+        a = 255
+    elif len(cleaned) == 8:
+        a = 255 - int(cleaned[0:2], 16)
+        r, g, b = int(cleaned[2:4], 16), int(cleaned[4:6], 16), int(cleaned[6:8], 16)
+    else:
+        return "1 1 1 1"
+    return f"{r / 255:.4f} {g / 255:.4f} {b / 255:.4f} {a / 255:.4f}"
+
+
+def _alignment_to_fcpxml(alignment: int) -> str:
+    """Mapea alineación numpad ASS (1-9) a left/center/right."""
+    if alignment in (1, 4, 7):
+        return "left"
+    if alignment in (3, 6, 9):
+        return "right"
+    return "center"
+
+
 class FcpxmlExporter(Exporter):
     """Exporta segmentos como clips <title> en un timeline FCPXML 1.9."""
 
     extension: str = ".fcpxml"
 
-    def __init__(self, max_segments: int | None = 3) -> None:
+    def __init__(self, max_segments: int | None = None) -> None:
         self.max_segments = max_segments
 
     def export(self, project: Project, output: Path) -> Path:
-        """Genera el archivo FCPXML con un título por subtítulo."""
+        """Genera el archivo FCPXML completo con estilos soportados y tiempos exactos."""
         output.parent.mkdir(parents=True, exist_ok=True)
         segmentos = prepare_segments_for_export(project)
         if self.max_segments is not None:
             segmentos = segmentos[: self.max_segments]
+
+        estilos = dict(project.styles)
+        if "default" not in estilos:
+            estilos["default"] = Style(id="default")
 
         fcpxml = ET.Element("fcpxml", version="1.9")
         resources = ET.SubElement(fcpxml, "resources")
@@ -88,6 +115,11 @@ class FcpxmlExporter(Exporter):
         )
 
         for idx, seg in enumerate(segmentos, start=1):
+            style_obj = estilos.get(seg.style_id, estilos["default"])
+            texto = seg.text.upper() if style_obj.uppercase else seg.text
+            if not texto.strip():
+                continue
+
             dur_ms = max(1, seg.end_ms - seg.start_ms)
             title = ET.SubElement(
                 gap,
@@ -102,9 +134,18 @@ class FcpxmlExporter(Exporter):
             text_el = ET.SubElement(title, "text")
             style_ref = f"ts{idx}"
             ts = ET.SubElement(text_el, "text-style", ref=style_ref)
-            ts.text = seg.text
+            ts.text = texto
+
             ts_def = ET.SubElement(title, "text-style-def", id=style_ref)
-            ET.SubElement(ts_def, "text-style", font="Arial", fontSize="60", fontColor="1 1 1 1")
+            ET.SubElement(
+                ts_def,
+                "text-style",
+                font=style_obj.font_name,
+                fontSize=str(style_obj.font_size),
+                fontColor=_hex_to_fcpxml_rgba(style_obj.primary_color),
+                bold="1" if style_obj.bold else "0",
+                alignment=_alignment_to_fcpxml(style_obj.alignment),
+            )
 
         ET.indent(fcpxml, space="  ")
         xml_bytes = ET.tostring(fcpxml, encoding="utf-8", xml_declaration=True)
