@@ -24,6 +24,7 @@ from core.models import EffectRef, Project, Segment, Style
 from core.project_io import load_project, save_project
 from core.timing import segment_classic, segment_tiktok
 from core.transcriber import transcribe_audio
+from ui.preview import PreviewWidget
 from ui.style_panel import StylePanel
 from ui.subtitle_list import SubtitleListWidget
 
@@ -128,12 +129,18 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(self.btn_cancel)
         self.root_layout.addLayout(top_bar)
 
-        # Área principal (lista de subtítulos y panel de estilos/efectos)
+        # Área principal (lista de subtítulos, vista previa y panel de estilos/efectos)
         self.main_content_layout = QHBoxLayout()
         self.subtitle_list = SubtitleListWidget(self)
+        self.preview_widget = PreviewWidget(self)
         self.style_panel = StylePanel(self)
+
+        right_col = QVBoxLayout()
+        right_col.addWidget(self.preview_widget, stretch=1)
+        right_col.addWidget(self.style_panel, stretch=1)
+
         self.main_content_layout.addWidget(self.subtitle_list, stretch=2)
-        self.main_content_layout.addWidget(self.style_panel, stretch=1)
+        self.main_content_layout.addLayout(right_col, stretch=1)
         self.root_layout.addLayout(self.main_content_layout, stretch=1)
 
         # Barra de progreso y estado
@@ -240,9 +247,11 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self.project.segments):
             seg = self.project.segments[row]
             self.style_panel.set_effects(seg.effect_in, seg.effect_out)
+            self.preview_widget.update_preview(self.project, timestamp_ms=seg.start_ms + 100)
 
     def _on_style_changed(self, style: Style) -> None:
         self.project.styles[style.id] = style
+        self.preview_widget.update_preview(self.project, timestamp_ms=self._current_preview_ms())
 
     def _on_effects_changed(self, effect_in: EffectRef, effect_out: EffectRef) -> None:
         row = self.subtitle_list.currentRow()
@@ -251,6 +260,15 @@ class MainWindow(QMainWindow):
             self.project.segments[row].effect_out = effect_out
             self.subtitle_list.set_segments(self.project.segments)
             self.subtitle_list.selectRow(row)
+            self.preview_widget.update_preview(self.project, timestamp_ms=self._current_preview_ms())
+
+    def _current_preview_ms(self) -> int:
+        row = self.subtitle_list.currentRow()
+        if 0 <= row < len(self.project.segments):
+            return self.project.segments[row].start_ms + 100
+        if self.project.segments:
+            return self.project.segments[0].start_ms + 100
+        return 0
 
     def _on_load_media_dialog(self) -> None:
         ruta, _ = QFileDialog.getOpenFileName(
@@ -284,3 +302,11 @@ class MainWindow(QMainWindow):
         )
         if ruta:
             self.save_project_to_path(Path(ruta))
+
+    def closeEvent(self, event) -> None:
+        """Asegura el cierre limpio de los hilos en segundo plano."""
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+            self._worker.wait(5000)
+        self.preview_widget.close()
+        super().closeEvent(event)
