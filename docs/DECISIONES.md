@@ -19,5 +19,5 @@
 ## Notas del entorno local (verificadas en T00)
 
 - **Python detectado:** `3.14.7` en `C:\Users\yorda\AppData\Local\Python\bin\python.exe` (el comando genérico `python` del PATH apunta al alias de Microsoft Store; usar `.venv\Scripts\python.exe`). Al instalar `faster-whisper` y `PySide6` en tareas posteriores, verificar compatibilidad de wheels con Python 3.14.
-- **FFmpeg:** no se detectó `ffmpeg` en el `PATH` durante `T00`. Es requisito instalar FFmpeg compilado con `libass` antes de ejecutar `T02`.
+- **FFmpeg:** se creó la carpeta `bin/ffmpeg/` (ignorada en Git salvo `.gitkeep`) para alojar `ffmpeg.exe` y `ffprobe.exe` localmente sin depender del `PATH` global. La resolución de FFmpeg buscará primero en `bin/ffmpeg/` y luego en el `PATH` del sistema. Es requisito colocar FFmpeg compilado con `libass` antes de ejecutar `T02`.
 - **Fixtures:** el usuario preparará `tests/fixtures/audio_limpio.wav` y `tests/fixtures/audio_ruido.wav` antes de `T02`.

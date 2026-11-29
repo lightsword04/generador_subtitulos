@@ -22,3 +22,8 @@ htmlcov/
 *.mkv
 *.wav
 !tests/fixtures/**
+
+# Binarios locales de FFmpeg
+bin/ffmpeg/*
+!bin/ffmpeg/.gitkeep
+
