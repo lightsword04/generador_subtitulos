@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "generador-subtitulos"
+version = "0.1.0"
+description = "Generador de subtítulos con faster-whisper, estilos ASS, FCPXML y render para DaVinci Resolve Free"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.0",
+    "faster-whisper",
+    "pysubs2",
+    "PySide6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

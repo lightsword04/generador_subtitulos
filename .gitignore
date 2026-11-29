@@ -1,0 +1,24 @@
+# Entornos virtuales y compilados de Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Herramientas de prueba e IDE
+.pytest_cache/
+.coverage
+htmlcov/
+.vscode/
+.idea/
+
+# Salidas multimedia temporales fuera de fixtures
+*.mov
+*.mp4
+*.mkv
+*.wav
+!tests/fixtures/**
