@@ -1,0 +1,15 @@
+{
+  "id": "tiktok",
+  "font_name": "Montserrat ExtraBold",
+  "font_size": 76,
+  "primary_color": "#FFFFFF",
+  "outline_color": "#000000",
+  "outline_width": 6.0,
+  "shadow_color": "#000000",
+  "shadow_offset": 3.0,
+  "bold": true,
+  "uppercase": true,
+  "highlight_color": "#FFE000",
+  "alignment": 2,
+  "margin_v": 140
+}
