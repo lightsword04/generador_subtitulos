@@ -490,6 +490,7 @@ class MainWindow(QMainWindow):
         self.btn_delete_segment.clicked.connect(self._on_delete_segment)
         self.preview_widget.playback_position_changed.connect(self._on_playback_position_changed)
         self.preview_widget.video_resolution_detected.connect(self._on_video_resolution_detected)
+        self.preview_widget.subtitle_position_changed.connect(self._on_subtitle_position_changed)
 
         self.style_panel.style_changed.connect(self._on_style_changed)
         self.style_panel.effects_changed.connect(self._on_effects_changed)
@@ -745,6 +746,15 @@ class MainWindow(QMainWindow):
         if width > 0 and height > 0:
             self.project.width = width
             self.project.height = height
+
+    def _on_subtitle_position_changed(self, alignment: int, margin_v: int) -> None:
+        """Sincroniza la posición arrastrada del subtítulo con StylePanel y el proyecto."""
+        style = self.project.styles.get("default", Style(id="default"))
+        style.alignment = alignment
+        style.margin_v = margin_v
+        self.project.styles["default"] = style
+        self.style_panel.set_style(style)
+        self.preview_widget.refresh_overlay()
 
     def _on_add_segment(self) -> None:
         start_ms = self.preview_widget._current_ms

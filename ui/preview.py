@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QThread, QUrl, Signal
@@ -43,16 +44,94 @@ def _format_mm_ss(ms: int) -> str:
     return f"{mins:02d}:{secs:02d}"
 
 
-class SubtitleOverlayItem(QGraphicsItem):
-    """Elemento vectorial que dibuja el subtítulo activo con contorno y sombra sobre el video."""
+def compute_safe_rect(scene_rect: QRectF) -> QRectF:
+    """Calcula el recuadro blanco de márgenes seguros según sea video corto (9:16) o largo (16:9)."""
+    w = scene_rect.width()
+    h = scene_rect.height()
+    if h > w:
+        # Video corto / vertical (9:16): protege zona inferior de UI y bordes laterales
+        left_pct, right_pct, top_pct, bottom_pct = 0.08, 0.08, 0.10, 0.16
+    else:
+        # Video largo / horizontal (16:9): márgenes simétricos del 8%
+        left_pct, right_pct, top_pct, bottom_pct = 0.08, 0.08, 0.08, 0.08
+
+    x = scene_rect.left() + w * left_pct
+    y = scene_rect.top() + h * top_pct
+    safe_w = max(10.0, w * (1.0 - left_pct - right_pct))
+    safe_h = max(10.0, h * (1.0 - top_pct - bottom_pct))
+    return QRectF(x, y, safe_w, safe_h)
+
+
+class SafeAreaItem(QGraphicsItem):
+    """Recuadro blanco discontinuo que muestra los límites máximos seguros para subtítulos."""
 
     def __init__(self, scene_rect: QRectF) -> None:
+        super().__init__()
+        self._scene_rect = QRectF(scene_rect)
+        self.setZValue(5.0)
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+
+    def set_scene_rect(self, rect: QRectF) -> None:
+        """Actualiza el área del video para recalcular el recuadro de márgenes."""
+        self.prepareGeometryChange()
+        self._scene_rect = QRectF(rect)
+        self.update()
+
+    def boundingRect(self) -> QRectF:
+        """Devuelve el rectángulo delimitador del área segura."""
+        return self._scene_rect
+
+    def paint(self, painter: QPainter, _option, _widget=None) -> None:
+        """Dibuja el recuadro blanco discontinuo, esquinas guía y etiqueta de formato."""
+        safe = compute_safe_rect(self._scene_rect)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        pen_dash = QPen(QColor(255, 255, 255, 210), 1.5, Qt.PenStyle.DashLine)
+        painter.setPen(pen_dash)
+        painter.drawRect(safe)
+
+        # Esquinas blancas sólidas para mayor claridad visual
+        pen_corner = QPen(QColor(255, 255, 255, 245), 2.5, Qt.PenStyle.SolidLine)
+        painter.setPen(pen_corner)
+        c = min(18.0, safe.width() * 0.1, safe.height() * 0.1)
+        l, t, r, b = safe.left(), safe.top(), safe.right(), safe.bottom()
+        painter.drawLine(int(l), int(t), int(l + c), int(t))
+        painter.drawLine(int(l), int(t), int(l), int(t + c))
+        painter.drawLine(int(r), int(t), int(r - c), int(t))
+        painter.drawLine(int(r), int(t), int(r), int(t + c))
+        painter.drawLine(int(l), int(b), int(l + c), int(b))
+        painter.drawLine(int(l), int(b), int(l), int(b - c))
+        painter.drawLine(int(r), int(b), int(r - c), int(b))
+        painter.drawLine(int(r), int(b), int(r), int(b - c))
+
+        label = "Márgenes seguros (9:16)" if self._scene_rect.height() > self._scene_rect.width() else "Márgenes seguros (16:9)"
+        font = QFont("Segoe UI", 9)
+        painter.setFont(font)
+        painter.setPen(QColor(255, 255, 255, 210))
+        painter.drawText(int(l + 6), int(t + 16), label)
+
+        painter.restore()
+
+
+class SubtitleOverlayItem(QGraphicsItem):
+    """Elemento vectorial arrastrable que dibuja el subtítulo activo sobre el video."""
+
+    def __init__(
+        self,
+        scene_rect: QRectF,
+        on_position_changed: Callable[[int, int], None] | None = None,
+    ) -> None:
         super().__init__()
         self._rect = QRectF(scene_rect)
         self._text: str = ""
         self._style: Style = Style(id="default")
         self._ref_height: int = 1080
+        self._on_position_changed = on_position_changed
+        self._dragging = False
         self.setZValue(10.0)
+        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def set_scene_rect(self, rect: QRectF) -> None:
         """Actualiza el área de dibujo del overlay."""
@@ -99,20 +178,20 @@ class SubtitleOverlayItem(QGraphicsItem):
             painter.restore()
             return
 
+        safe = compute_safe_rect(self._rect)
         line_height = metrics.lineSpacing()
         total_height = line_height * len(lineas)
-        margin_v = max(8.0, self._style.margin_v * scale)
-        margin_h = max(16.0, self._rect.width() * 0.05)
+        scale = self._rect.height() / float(self._ref_height)
+        margin_v_scene = self._style.margin_v * scale
+
+        # Limitar posición vertical estrictamente dentro del recuadro blanco seguro
+        min_top = safe.top()
+        max_top = max(min_top, safe.bottom() - total_height)
+        desired_top = self._rect.bottom() - margin_v_scene - total_height
+        clamped_top = max(min_top, min(max_top, desired_top))
+        base_y = clamped_top + metrics.ascent()
 
         alignment = self._style.alignment
-        # Posición vertical según numpad ASS (1-3 abajo, 4-6 centro, 7-9 arriba)
-        if alignment in (7, 8, 9):
-            base_y = self._rect.top() + margin_v + metrics.ascent()
-        elif alignment in (4, 5, 6):
-            base_y = self._rect.center().y() - (total_height / 2.0) + metrics.ascent()
-        else:
-            base_y = self._rect.bottom() - margin_v - total_height + metrics.ascent()
-
         outline_px = max(0.0, self._style.outline_width * scale * 1.4)
         shadow_px = max(0.0, self._style.shadow_offset * scale)
 
@@ -124,11 +203,12 @@ class SubtitleOverlayItem(QGraphicsItem):
         for idx, linea in enumerate(lineas):
             line_w = metrics.horizontalAdvance(linea)
             if alignment in (1, 4, 7):
-                x = self._rect.left() + margin_h
+                x = safe.left()
             elif alignment in (3, 6, 9):
-                x = self._rect.right() - margin_h - line_w
+                x = max(safe.left(), safe.right() - line_w)
             else:
-                x = self._rect.center().x() - (line_w / 2.0)
+                x = safe.center().x() - (line_w / 2.0)
+            x = max(safe.left(), min(max(safe.left(), safe.right() - line_w), x))
             y = base_y + idx * line_height
 
             path = QPainterPath()
@@ -146,6 +226,63 @@ class SubtitleOverlayItem(QGraphicsItem):
             painter.fillPath(path, QBrush(primary_color))
 
         painter.restore()
+
+    def move_to_scene_point(self, x: float, y: float) -> tuple[int, int]:
+        """Mueve el subtítulo al punto (x, y) clampeado al recuadro blanco y devuelve (alignment, margin_v)."""
+        safe = compute_safe_rect(self._rect)
+        clamped_x = max(safe.left(), min(safe.right(), x))
+        clamped_y = max(safe.top(), min(safe.bottom(), y))
+
+        rel_x = (clamped_x - safe.left()) / max(1.0, safe.width())
+        if rel_x < 0.33:
+            alignment = 1
+        elif rel_x > 0.67:
+            alignment = 3
+        else:
+            alignment = 2
+
+        scale = self._rect.height() / float(self._ref_height)
+        dist_from_bottom_scene = max(0.0, self._rect.bottom() - clamped_y)
+        min_margin_v = int(round((self._rect.bottom() - safe.bottom()) / scale))
+        max_margin_v = int(round((self._rect.bottom() - safe.top()) / scale))
+        margin_v = max(min_margin_v, min(max_margin_v, int(round(dist_from_bottom_scene / scale))))
+
+        self._style.alignment = alignment
+        self._style.margin_v = margin_v
+        self.update()
+
+        if self._on_position_changed is not None:
+            self._on_position_changed(alignment, margin_v)
+        return alignment, margin_v
+
+    def mousePressEvent(self, event) -> None:
+        """Inicia el arrastre del subtítulo con botón izquierdo."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = True
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            pos = event.pos()
+            self.move_to_scene_point(pos.x(), pos.y())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        """Actualiza la posición del subtítulo mientras se arrastra."""
+        if self._dragging:
+            pos = event.pos()
+            self.move_to_scene_point(pos.x(), pos.y())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        """Finaliza el arrastre del subtítulo."""
+        if self._dragging:
+            self._dragging = False
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class _PreviewWorker(QThread):
@@ -187,6 +324,7 @@ class PreviewWidget(QWidget):
 
     playback_position_changed = Signal(int)
     video_resolution_detected = Signal(int, int)
+    subtitle_position_changed = Signal(int, int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -215,7 +353,13 @@ class PreviewWidget(QWidget):
         self.video_item.setSize(self._scene_rect.size())
         self.scene.addItem(self.video_item)
 
-        self.overlay_item = SubtitleOverlayItem(self._scene_rect)
+        self.safe_area_item = SafeAreaItem(self._scene_rect)
+        self.scene.addItem(self.safe_area_item)
+
+        self.overlay_item = SubtitleOverlayItem(
+            self._scene_rect,
+            on_position_changed=self.subtitle_position_changed.emit,
+        )
         self.scene.addItem(self.overlay_item)
 
         self.graphics_view = QGraphicsView(self.scene, self)
@@ -251,11 +395,18 @@ class PreviewWidget(QWidget):
         self.btn_mute.setFixedWidth(36)
         self.btn_mute.setToolTip("Silenciar / Activar audio")
 
+        self.btn_toggle_margins = QPushButton("⬜ Márgenes")
+        self.btn_toggle_margins.setCheckable(True)
+        self.btn_toggle_margins.setChecked(True)
+        self.btn_toggle_margins.setToolTip("Mostrar u ocultar el recuadro blanco de márgenes máximos")
+        self.btn_toggle_margins.toggled.connect(self.safe_area_item.setVisible)
+
         controls.addWidget(self.btn_play_pause)
         controls.addWidget(self.btn_stop)
         controls.addWidget(self.slider_position, stretch=1)
         controls.addWidget(self.lbl_time)
         controls.addWidget(self.btn_mute)
+        controls.addWidget(self.btn_toggle_margins)
         layout.addLayout(controls)
 
     def _setup_player(self) -> None:
@@ -315,6 +466,7 @@ class PreviewWidget(QWidget):
         self._scene_rect = QRectF(0, 0, float(w), float(h))
         self.scene.setSceneRect(self._scene_rect)
         self.video_item.setSize(self._scene_rect.size())
+        self.safe_area_item.set_scene_rect(self._scene_rect)
         self.overlay_item.set_scene_rect(self._scene_rect)
         self.graphics_view.fitInView(self._scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
         self.video_resolution_detected.emit(w, h)
@@ -330,6 +482,7 @@ class PreviewWidget(QWidget):
             self._scene_rect = QRectF(0, 0, scene_w, scene_h)
             self.scene.setSceneRect(self._scene_rect)
             self.video_item.setSize(self._scene_rect.size())
+            self.safe_area_item.set_scene_rect(self._scene_rect)
             self.overlay_item.set_scene_rect(self._scene_rect)
             self.graphics_view.fitInView(self._scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
         self.refresh_overlay()

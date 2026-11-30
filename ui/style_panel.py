@@ -95,6 +95,20 @@ class StylePanel(QWidget):
         shadow_row.addWidget(self.lbl_shadow_val)
         form.addRow("Sombra:", shadow_row)
 
+        self.combo_alignment = QComboBox()
+        self.combo_alignment.addItem("Izquierda", 1)
+        self.combo_alignment.addItem("Centro", 2)
+        self.combo_alignment.addItem("Derecha", 3)
+        form.addRow("Alineación:", self.combo_alignment)
+
+        self.slider_margin_v = QSlider(Qt.Orientation.Horizontal)
+        self.slider_margin_v.setRange(0, 1800)
+        self.lbl_margin_v_val = QLabel("120")
+        margin_v_row = QHBoxLayout()
+        margin_v_row.addWidget(self.slider_margin_v, stretch=1)
+        margin_v_row.addWidget(self.lbl_margin_v_val)
+        form.addRow("Posición vertical:", margin_v_row)
+
         layout.addWidget(style_group)
 
         # Grupo de efectos independientes
@@ -135,6 +149,8 @@ class StylePanel(QWidget):
         self.chk_uppercase.toggled.connect(self._on_style_control_changed)
         self.slider_outline.valueChanged.connect(self._on_style_control_changed)
         self.slider_shadow.valueChanged.connect(self._on_style_control_changed)
+        self.combo_alignment.currentIndexChanged.connect(self._on_style_control_changed)
+        self.slider_margin_v.valueChanged.connect(self._on_style_control_changed)
 
         self.btn_primary_color.clicked.connect(lambda: self._pick_color("primary_color", self.btn_primary_color))
         self.btn_outline_color.clicked.connect(lambda: self._pick_color("outline_color", self.btn_outline_color))
@@ -166,6 +182,12 @@ class StylePanel(QWidget):
             self.lbl_outline_val.setText(str(int(round(self._style.outline_width))))
             self.slider_shadow.setValue(int(round(self._style.shadow_offset)))
             self.lbl_shadow_val.setText(str(int(round(self._style.shadow_offset))))
+            align_col = 1 if self._style.alignment in (1, 4, 7) else (3 if self._style.alignment in (3, 6, 9) else 2)
+            idx_align = self.combo_alignment.findData(align_col)
+            if idx_align >= 0:
+                self.combo_alignment.setCurrentIndex(idx_align)
+            self.slider_margin_v.setValue(int(self._style.margin_v))
+            self.lbl_margin_v_val.setText(str(int(self._style.margin_v)))
             self._set_color_button(self.btn_primary_color, self._style.primary_color)
             self._set_color_button(self.btn_outline_color, self._style.outline_color)
             self._set_color_button(self.btn_shadow_color, self._style.shadow_color)
@@ -214,8 +236,11 @@ class StylePanel(QWidget):
         self._style.uppercase = self.chk_uppercase.isChecked()
         self._style.outline_width = float(self.slider_outline.value())
         self._style.shadow_offset = float(self.slider_shadow.value())
+        self._style.alignment = int(self.combo_alignment.currentData() or 2)
+        self._style.margin_v = int(self.slider_margin_v.value())
         self.lbl_outline_val.setText(str(self.slider_outline.value()))
         self.lbl_shadow_val.setText(str(self.slider_shadow.value()))
+        self.lbl_margin_v_val.setText(str(self.slider_margin_v.value()))
         self.style_changed.emit(self.current_style())
 
     def _on_effect_control_changed(self, *_args) -> None:

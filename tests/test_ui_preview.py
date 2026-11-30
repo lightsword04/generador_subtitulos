@@ -4,11 +4,12 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QApplication
 
 from core.models import Project, Segment, Style
 from ui.main_window import MainWindow
-from ui.preview import PreviewWidget
+from ui.preview import PreviewWidget, compute_safe_rect
 
 
 def _get_app() -> QApplication:
@@ -69,4 +70,46 @@ def test_main_window_tiene_preview_integrado() -> None:
     win = MainWindow()
     assert hasattr(win, "preview_widget")
     assert isinstance(win.preview_widget, PreviewWidget)
+    win.close()
+
+
+def test_margenes_seguros_video_largo_y_corto_y_arrastre() -> None:
+    """Valida recuadro blanco en 16:9 y 9:16, toggle visible y clamping al mover subtítulo."""
+    safe_largo = compute_safe_rect(QRectF(0, 0, 1920, 1080))
+    assert safe_largo.width() < 1920
+    assert safe_largo.height() < 1080
+
+    safe_corto = compute_safe_rect(QRectF(0, 0, 1080, 1920))
+    assert safe_corto.top() == 1920 * 0.10
+    assert safe_corto.bottom() == 1920 * (1.0 - 0.16)
+
+    _get_app()
+    win = MainWindow()
+    win.project.width = 1080
+    win.project.height = 1920
+    win.project.segments = [Segment(id=1, start_ms=0, end_ms=1500, text="Mover aquí")]
+    win.subtitle_list.set_segments(win.project.segments)
+    win.preview_widget.set_project(win.project)
+
+    # El recuadro blanco debe estar visible por defecto y poder ocultarse
+    assert win.preview_widget.safe_area_item.isVisible()
+    win.preview_widget.btn_toggle_margins.setChecked(False)
+    assert not win.preview_widget.safe_area_item.isVisible()
+    win.preview_widget.btn_toggle_margins.setChecked(True)
+    assert win.preview_widget.safe_area_item.isVisible()
+
+    # Intentar mover fuera de los bordes se clampea dentro del recuadro blanco seguro
+    scene_rect = win.preview_widget._scene_rect
+    align, margin_v = win.preview_widget.overlay_item.move_to_scene_point(0.0, 0.0)
+    assert align == 1  # izquierda
+    assert margin_v <= round(1920 * 0.90)
+    assert win.project.styles["default"].alignment == 1
+    assert win.project.styles["default"].margin_v == margin_v
+
+    # Mover a la derecha abajo dentro del recuadro
+    align_r, margin_r = win.preview_widget.overlay_item.move_to_scene_point(
+        scene_rect.width(), scene_rect.height()
+    )
+    assert align_r == 3  # derecha
+    assert margin_r >= round(1920 * 0.16) - 1
     win.close()
