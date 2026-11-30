@@ -27,19 +27,17 @@ def test_hex_to_ass_color_orden_bgr() -> None:
     assert hex_to_ass_color("#FFE000", alpha=128) == "&H8000E0FF"
 
 
-def test_presets_tiktok_y_clasico() -> None:
-    """Los presets tiktok y clasico deben cargarse correctamente."""
+def test_preset_default() -> None:
+    """El preset default debe cargarse correctamente con estilo y efectos de 1000 ms."""
     disponibles = list_presets()
-    assert "tiktok" in disponibles
-    assert "clasico" in disponibles
+    assert "default" in disponibles
 
-    tiktok = load_preset("tiktok")
-    assert tiktok.id == "tiktok"
-    assert tiktok.uppercase is True
-
-    clasico = load_preset("clasico")
-    assert clasico.id == "clasico"
-    assert clasico.uppercase is False
+    default_style, eff_in, eff_out = load_preset_bundle("default")
+    assert default_style.id == "default"
+    assert eff_in.name == "none"
+    assert eff_in.duration_ms == 1000
+    assert eff_out.name == "none"
+    assert eff_out.duration_ms == 1000
 
     with pytest.raises(ArchivoNoEncontradoError):
         load_preset("inexistente")

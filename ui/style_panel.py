@@ -250,7 +250,7 @@ class StylePanel(QWidget):
         """Recarga la lista de presets disponibles desde disco."""
         presets = list_presets(presets_dir=presets_dir)
         self.combo_preset.clear()
-        self.combo_preset.addItems(presets or ["tiktok", "clasico"])
+        self.combo_preset.addItems(presets or ["default"])
         if select_name and select_name in presets:
             self.combo_preset.setCurrentText(select_name)
 
