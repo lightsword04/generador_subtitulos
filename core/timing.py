@@ -226,6 +226,72 @@ def segment_tiktok(
     return prevent_overlaps(built)
 
 
+def segment_by_max_chars(
+    segments: list[Segment],
+    max_chars: int = 24,
+    max_lines: int = 1,
+    max_words: int | None = None,
+) -> list[Segment]:
+    """Segmenta palabras respetando exactamente el largo máximo de letras, líneas y palabras."""
+    if max_chars < 1:
+        raise ValueError("max_chars debe ser al menos 1.")
+    if max_lines < 1:
+        raise ValueError("max_lines debe ser al menos 1.")
+    if max_words is not None and max_words < 1:
+        raise ValueError("max_words debe ser al menos 1 o None.")
+
+    word_entries = _words_from_segments(segments)
+    if not word_entries:
+        return []
+
+    buckets: list[tuple[list[Word], Segment]] = []
+    curr_words: list[Word] = []
+    curr_template = word_entries[0][1]
+
+    for word, template_seg in word_entries:
+        if not curr_words:
+            curr_words = [word]
+            curr_template = template_seg
+            continue
+
+        gap = word.start_ms - curr_words[-1].end_ms
+        under_word_limit = max_words is None or len(curr_words) < max_words
+        wrapped = _wrap_lines([*curr_words, word], max_chars, max_lines)
+
+        if gap <= SILENCE_GAP_MS and under_word_limit and wrapped is not None:
+            curr_words.append(word)
+        else:
+            buckets.append((curr_words, curr_template))
+            curr_words = [word]
+            curr_template = template_seg
+
+    if curr_words:
+        buckets.append((curr_words, curr_template))
+
+    built: list[Segment] = []
+    for idx, (words_group, template_seg) in enumerate(buckets, start=1):
+        start_ms = words_group[0].start_ms
+        end_ms = max(start_ms, words_group[-1].end_ms)
+        texto = _wrap_lines(words_group, max_chars, max_lines)
+        if texto is None:
+            texto = " ".join(w.text.strip() for w in words_group)
+
+        built.append(
+            Segment(
+                id=idx,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                text=texto,
+                words=words_group,
+                style_id=template_seg.style_id,
+                effect_in=template_seg.effect_in.model_copy(deep=True),
+                effect_out=template_seg.effect_out.model_copy(deep=True),
+            )
+        )
+
+    return prevent_overlaps(built)
+
+
 def prepare_segments_for_export(project: Project) -> list[Segment]:
     """Prepara una copia de los segmentos con offset_ms y snap a frames aplicados."""
     prepared: list[Segment] = []

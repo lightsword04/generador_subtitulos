@@ -5,6 +5,7 @@ from core.timing import (
     apply_offset_and_snap,
     prepare_segments_for_export,
     prevent_overlaps,
+    segment_by_max_chars,
     segment_classic,
     segment_tiktok,
     snap_to_frame,
@@ -110,3 +111,26 @@ def test_prepare_segments_for_export_no_muta_proyecto() -> None:
     assert exportados[0].end_ms == 1600
     assert proj.segments[0].start_ms == 100
     assert proj.segments[0].words[0].start_ms == 100
+
+
+def test_segment_by_max_chars_personalizado() -> None:
+    """Respeta el máximo exacto de letras, líneas y palabras sin solapamientos."""
+    words = [
+        Word(text="Hola", start_ms=0, end_ms=300),
+        Word(text="amigos", start_ms=320, end_ms=700),
+        Word(text="esto", start_ms=720, end_ms=1000),
+        Word(text="es", start_ms=1020, end_ms=1200),
+        Word(text="una", start_ms=1220, end_ms=1450),
+        Word(text="prueba", start_ms=1470, end_ms=1900),
+    ]
+    seg = Segment(id=1, start_ms=0, end_ms=1900, text="Hola amigos esto es una prueba", words=words)
+
+    cortos = segment_by_max_chars([seg], max_chars=12, max_lines=1)
+    assert len(cortos) >= 3
+    for item in cortos:
+        assert "\n" not in item.text
+        assert len(item.text) <= 12
+
+    dos_palabras = segment_by_max_chars([seg], max_chars=40, max_lines=1, max_words=2)
+    assert [s.text for s in dos_palabras] == ["Hola amigos", "esto es", "una prueba"]
+    assert dos_palabras[0].end_ms <= dos_palabras[1].start_ms

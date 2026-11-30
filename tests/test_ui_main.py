@@ -49,6 +49,30 @@ def test_main_window_abre_y_guarda_carga_proyecto(tmp_path: Path) -> None:
     win2.close()
 
 
+def test_main_window_resegmenta_por_largo_de_letras() -> None:
+    """Cambiar el máximo de letras y líneas re-segmenta al instante los subtítulos."""
+    _get_app()
+    win = MainWindow()
+    win._raw_segments = [
+        Segment(
+            id=1,
+            start_ms=0,
+            end_ms=2000,
+            text="Esta frase es bastante larga para una sola linea",
+        )
+    ]
+    win.project.segments = [s.model_copy(deep=True) for s in win._raw_segments]
+
+    win.spin_max_lines.setValue(1)
+    win.spin_max_chars.setValue(15)
+    assert len(win.project.segments) >= 3
+    for seg in win.project.segments:
+        assert "\n" not in seg.text
+        assert len(seg.text) <= 15
+
+    win.close()
+
+
 def test_ui_no_importa_faster_whisper_ni_subprocess() -> None:
     """Regla 2 de GEMINI.md: ui/ NUNCA importa faster_whisper ni subprocess/ffmpeg."""
     for py_file in Path("ui").glob("*.py"):

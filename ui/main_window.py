@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from core.errors import SubtitulosError, TranscripcionCanceladaError
 from core.models import EffectRef, Project, Segment, Style
 from core.project_io import load_project, save_project
-from core.timing import segment_classic, segment_tiktok
+from core.timing import segment_by_max_chars
 from core.transcriber import transcribe_audio
 from exporters.ass import AssExporter
 from exporters.fcpxml import FcpxmlExporter
@@ -188,7 +188,7 @@ class TranscriptionWorker(QThread):
 
     progress = Signal(float)
     status_changed = Signal(str)
-    finished_segments = Signal(list, object)
+    finished_segments = Signal(list, list, object)
     failed = Signal(str)
     cancelled = Signal()
 
@@ -196,14 +196,18 @@ class TranscriptionWorker(QThread):
         self,
         audio_path: Path,
         model_size: str,
-        mode: str,
+        max_chars: int,
+        max_lines: int,
+        max_words: int | None = None,
         language: str | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.audio_path = audio_path
         self.model_size = model_size
-        self.mode = mode
+        self.max_chars = max_chars
+        self.max_lines = max_lines
+        self.max_words = max_words
         self.language = language
         self.cancel_event = threading.Event()
 
@@ -222,11 +226,13 @@ class TranscriptionWorker(QThread):
                 cancel_event=self.cancel_event,
                 status_callback=self.status_changed.emit,
             )
-            if self.mode == "tiktok":
-                segmented = segment_tiktok(raw_segments)
-            else:
-                segmented = segment_classic(raw_segments)
-            self.finished_segments.emit(segmented, detected_lang)
+            segmented = segment_by_max_chars(
+                raw_segments,
+                max_chars=self.max_chars,
+                max_lines=self.max_lines,
+                max_words=self.max_words,
+            )
+            self.finished_segments.emit(segmented, raw_segments, detected_lang)
         except TranscripcionCanceladaError:
             self.cancelled.emit()
         except SubtitulosError as exc:
@@ -310,8 +316,10 @@ class MainWindow(QMainWindow):
         )
         self._worker: TranscriptionWorker | None = None
         self._render_worker: RenderWorker | None = None
+        self._raw_segments: list[Segment] = []
         self._syncing_editor: bool = False
         self._syncing_playback: bool = False
+        self._syncing_segmentation_ui: bool = False
 
         self._setup_ui()
         self.preview_widget.set_project(self.project)
@@ -338,8 +346,30 @@ class MainWindow(QMainWindow):
         self.combo_model.setToolTip("Modelo Whisper (tiny es más rápido; small/medium más precisos)")
 
         self.combo_mode = QComboBox()
-        self.combo_mode.addItems(["clasico", "tiktok"])
-        self.combo_mode.setToolTip("Clásico: hasta 2 líneas. TikTok: 1 a 3 palabras por pantalla")
+        self.combo_mode.addItems(["clasico", "tiktok", "personalizado"])
+        self.combo_mode.setToolTip("Preset rápido de largo o personalizado")
+
+        self.spin_max_chars = QSpinBox()
+        self.spin_max_chars.setRange(5, 84)
+        self.spin_max_chars.setValue(42)
+        self.spin_max_chars.setSuffix(" letras")
+        self.spin_max_chars.setToolTip("Máximo de caracteres por línea en cada subtítulo")
+
+        self.spin_max_lines = QSpinBox()
+        self.spin_max_lines.setRange(1, 2)
+        self.spin_max_lines.setValue(2)
+        self.spin_max_lines.setSuffix(" lín.")
+        self.spin_max_lines.setToolTip("Máximo de líneas por subtítulo (1 o 2)")
+
+        self.spin_max_words = QSpinBox()
+        self.spin_max_words.setRange(0, 20)
+        self.spin_max_words.setValue(0)
+        self.spin_max_words.setSpecialValueText("Auto")
+        self.spin_max_words.setSuffix(" pal.")
+        self.spin_max_words.setToolTip("Máximo de palabras por pantalla (Auto = según largo de letras)")
+
+        self.btn_resegment = QPushButton("↻ Aplicar largo")
+        self.btn_resegment.setToolTip("Re-divide los subtítulos existentes con el largo elegido sin volver a transcribir")
 
         self.btn_transcribe = QPushButton("✨ Transcribir")
         self.btn_transcribe.setObjectName("primaryButton")
@@ -355,6 +385,11 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(self.combo_model)
         top_bar.addWidget(QLabel("Modo:"))
         top_bar.addWidget(self.combo_mode)
+        top_bar.addWidget(QLabel("Largo:"))
+        top_bar.addWidget(self.spin_max_chars)
+        top_bar.addWidget(self.spin_max_lines)
+        top_bar.addWidget(self.spin_max_words)
+        top_bar.addWidget(self.btn_resegment)
         top_bar.addWidget(self.btn_transcribe)
         top_bar.addWidget(self.btn_cancel)
         self.root_layout.addLayout(top_bar)
@@ -482,6 +517,11 @@ class MainWindow(QMainWindow):
         self.btn_save_project.clicked.connect(self._on_save_project_dialog)
         self.btn_transcribe.clicked.connect(self.start_transcription)
         self.btn_cancel.clicked.connect(self.cancel_transcription)
+        self.combo_mode.currentTextChanged.connect(self._on_mode_preset_changed)
+        self.spin_max_chars.valueChanged.connect(self._on_segmentation_control_changed)
+        self.spin_max_lines.valueChanged.connect(self._on_segmentation_control_changed)
+        self.spin_max_words.valueChanged.connect(self._on_segmentation_control_changed)
+        self.btn_resegment.clicked.connect(self.apply_segmentation)
 
         self.subtitle_list.segments_changed.connect(self._on_segments_changed)
         self.subtitle_list.segment_selected.connect(self._on_segment_selected)
@@ -513,6 +553,7 @@ class MainWindow(QMainWindow):
     def load_project_from_path(self, path: Path) -> None:
         """Carga un proyecto .json y actualiza la interfaz y reproductor."""
         self.project = load_project(path)
+        self._raw_segments = [seg.model_copy(deep=True) for seg in self.project.segments]
         media_path = Path(self.project.audio_path) if self.project.audio_path else None
         self.lbl_media.setText(media_path.name if media_path else "Sin archivo")
         self.spin_fps.setValue(self.project.fps)
@@ -544,10 +585,13 @@ class MainWindow(QMainWindow):
         self.btn_transcribe.setEnabled(False)
         self.btn_cancel.setEnabled(True)
 
+        max_words_val = self.spin_max_words.value()
         self._worker = TranscriptionWorker(
             audio_path=Path(self.project.audio_path),
             model_size=self.combo_model.currentText(),
-            mode=self.combo_mode.currentText(),
+            max_chars=self.spin_max_chars.value(),
+            max_lines=self.spin_max_lines.value(),
+            max_words=max_words_val if max_words_val > 0 else None,
             language=self.project.language,
             parent=self,
         )
@@ -666,7 +710,13 @@ class MainWindow(QMainWindow):
         if self.progress_bar.maximum() > 0:
             self.progress_bar.setValue(int(round(value * 100)))
 
-    def _on_transcription_finished(self, segments: list[Segment], detected_lang: str | None) -> None:
+    def _on_transcription_finished(
+        self,
+        segments: list[Segment],
+        raw_segments: list[Segment],
+        detected_lang: str | None,
+    ) -> None:
+        self._raw_segments = [seg.model_copy(deep=True) for seg in raw_segments]
         self.project.segments = segments
         if detected_lang:
             self.project.language = detected_lang
@@ -679,6 +729,57 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText(f"Transcripción completada ({len(segments)} subtítulos)")
         self.btn_transcribe.setEnabled(True)
         self.btn_cancel.setEnabled(False)
+
+    def _on_mode_preset_changed(self, mode: str) -> None:
+        """Aplica valores sugeridos de largo al elegir Clásico o TikTok."""
+        if self._syncing_segmentation_ui:
+            return
+        self._syncing_segmentation_ui = True
+        try:
+            if mode == "tiktok":
+                self.spin_max_chars.setValue(18)
+                self.spin_max_lines.setValue(1)
+                self.spin_max_words.setValue(3)
+            elif mode == "clasico":
+                self.spin_max_chars.setValue(42)
+                self.spin_max_lines.setValue(2)
+                self.spin_max_words.setValue(0)
+        finally:
+            self._syncing_segmentation_ui = False
+        if self._raw_segments or self.project.segments:
+            self.apply_segmentation()
+
+    def _on_segmentation_control_changed(self, *_args) -> None:
+        if self._syncing_segmentation_ui:
+            return
+        self._syncing_segmentation_ui = True
+        try:
+            self.combo_mode.setCurrentText("personalizado")
+        finally:
+            self._syncing_segmentation_ui = False
+        if self._raw_segments or self.project.segments:
+            self.apply_segmentation()
+
+    def apply_segmentation(self) -> None:
+        """Re-segmenta los subtítulos con el máximo de letras, líneas y palabras elegido."""
+        source = self._raw_segments if self._raw_segments else self.project.segments
+        if not source:
+            return
+        max_words_val = self.spin_max_words.value()
+        segmented = segment_by_max_chars(
+            source,
+            max_chars=self.spin_max_chars.value(),
+            max_lines=self.spin_max_lines.value(),
+            max_words=max_words_val if max_words_val > 0 else None,
+        )
+        self.project.segments = segmented
+        self.subtitle_list.set_segments(segmented)
+        self.preview_widget.set_project(self.project)
+        if segmented:
+            self.subtitle_list.selectRow(0)
+        self.lbl_status.setText(
+            f"Subtítulos ajustados a máx. {self.spin_max_chars.value()} letras ({len(segmented)} bloques)"
+        )
 
     def _on_transcription_failed(self, message: str) -> None:
         self.progress_bar.setRange(0, 100)

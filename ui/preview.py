@@ -506,7 +506,8 @@ class PreviewWidget(QWidget):
         """Salta el reproductor al milisegundo indicado y actualiza el subtítulo visible."""
         target = max(0, int(ms))
         self._current_ms = target
-        self.media_player.setPosition(target)
+        if self.media_player.source().isValid():
+            self.media_player.setPosition(target)
         if not self._slider_pressed and self.slider_position.maximum() >= target:
             self.slider_position.setValue(target)
         self._update_time_label()
@@ -613,6 +614,8 @@ class PreviewWidget(QWidget):
     def closeEvent(self, event) -> None:
         """Detiene el reproductor, espera hilos activos y limpia temporales al cerrar."""
         self.media_player.stop()
+        self.media_player.setVideoOutput(None)
+        self.media_player.setAudioOutput(None)
         if self._worker is not None and self._worker.isRunning():
             self._worker.wait(5000)
         self._tmp_dir.cleanup()
