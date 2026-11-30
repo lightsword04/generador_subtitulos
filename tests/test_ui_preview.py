@@ -76,13 +76,16 @@ def test_main_window_tiene_preview_integrado() -> None:
 def test_margenes_seguros_video_largo_y_corto_y_arrastre() -> None:
     """Valida recuadro blanco en 16:9 y 9:16, toggle visible y clamping al mover subtítulo."""
     safe_largo = compute_safe_rect(QRectF(0, 0, 1920, 1080), mode="16:9")
-    assert safe_largo.left() == 1920 * 0.05
-    assert safe_largo.width() < 1920
-    assert safe_largo.height() < 1080
+    assert safe_largo.left() <= 2.0
+    assert safe_largo.right() >= 1918.0
+    assert safe_largo.top() <= 2.0
+    assert safe_largo.bottom() >= 1078.0
 
     safe_corto = compute_safe_rect(QRectF(0, 0, 1080, 1920), mode="9:16")
-    assert safe_corto.top() == 1920 * 0.10
-    assert safe_corto.bottom() == 1920 * (1.0 - 0.16)
+    assert safe_corto.left() <= 2.0
+    assert safe_corto.right() >= 1078.0
+    assert safe_corto.top() <= 2.0
+    assert safe_corto.bottom() >= 1918.0
 
     _get_app()
     win = MainWindow()
@@ -103,20 +106,20 @@ def test_margenes_seguros_video_largo_y_corto_y_arrastre() -> None:
     win.preview_widget.btn_toggle_margins.setChecked(True)
     assert win.preview_widget.safe_area_item.isVisible()
 
-    # Intentar mover fuera de los bordes se clampea dentro del recuadro blanco seguro
+    # Intentar mover fuera de los bordes se clampea dentro del recuadro blanco completo
     scene_rect = win.preview_widget._scene_rect
     align, margin_v = win.preview_widget.overlay_item.move_to_scene_point(0.0, 0.0)
     assert align == 1  # izquierda
-    assert margin_v <= round(1920 * 0.90)
+    assert margin_v <= 1920
     assert win.project.styles["default"].alignment == 1
     assert win.project.styles["default"].margin_v == margin_v
 
-    # Mover a la derecha abajo dentro del recuadro
+    # Mover a la derecha abajo dentro del recuadro completo
     align_r, margin_r = win.preview_widget.overlay_item.move_to_scene_point(
         scene_rect.width(), scene_rect.height()
     )
     assert align_r == 3  # derecha
-    assert margin_r >= round(1920 * 0.16) - 1
+    assert margin_r >= 0
     win.close()
 
 

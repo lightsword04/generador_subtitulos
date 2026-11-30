@@ -47,22 +47,17 @@ def _format_mm_ss(ms: int) -> str:
 
 
 def compute_safe_rect(scene_rect: QRectF, mode: str = "auto") -> QRectF:
-    """Calcula el recuadro blanco de márgenes seguros para video largo (16:9) o corto (9:16)."""
+    """Devuelve el recuadro completo del video (tocando todos los bordes) para 16:9 y 9:16."""
     w = scene_rect.width()
     h = scene_rect.height()
-    is_vertical = (mode == "9:16") or (mode == "auto" and h > w)
-    if is_vertical:
-        # Video corto / vertical (9:16): protege zona inferior de UI y bordes laterales
-        left_pct, right_pct, top_pct, bottom_pct = 0.08, 0.08, 0.10, 0.16
-    else:
-        # Video largo / panorámico (16:9): márgenes seguros panorámicos
-        left_pct, right_pct, top_pct, bottom_pct = 0.05, 0.05, 0.06, 0.06
-
-    x = scene_rect.left() + w * left_pct
-    y = scene_rect.top() + h * top_pct
-    safe_w = max(10.0, w * (1.0 - left_pct - right_pct))
-    safe_h = max(10.0, h * (1.0 - top_pct - bottom_pct))
-    return QRectF(x, y, safe_w, safe_h)
+    # 1 px de resguardo para que el trazo blanco de 2 px sea visible en los 4 bordes
+    inset = min(1.5, w * 0.005, h * 0.005)
+    return QRectF(
+        scene_rect.left() + inset,
+        scene_rect.top() + inset,
+        max(10.0, w - 2.0 * inset),
+        max(10.0, h - 2.0 * inset),
+    )
 
 
 class SafeAreaItem(QGraphicsItem):
@@ -593,6 +588,24 @@ class PreviewWidget(QWidget):
         mode = str(self.combo_margin_format.currentData() or "auto")
         self.safe_area_item.set_mode(mode)
         self.overlay_item.set_margin_mode(mode)
+        if mode == "16:9":
+            self._apply_scene_dimensions(1920, 1080)
+        elif mode == "9:16":
+            self._apply_scene_dimensions(1080, 1920)
+        elif self._project is not None and self._project.width > 0 and self._project.height > 0:
+            self._apply_scene_dimensions(self._project.width, self._project.height)
+
+    def _apply_scene_dimensions(self, w: int, h: int) -> None:
+        """Actualiza el rectángulo de la escena para que el recuadro blanco cubra todo el lienzo."""
+        if w <= 0 or h <= 0:
+            return
+        self._scene_rect = QRectF(0, 0, float(w), float(h))
+        self.scene.setSceneRect(self._scene_rect)
+        self.video_item.setSize(self._scene_rect.size())
+        self.safe_area_item.set_scene_rect(self._scene_rect)
+        self.overlay_item.set_scene_rect(self._scene_rect)
+        self.graphics_view.fitInView(self._scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
+        self.refresh_overlay()
 
     def set_project(self, project: Project) -> None:
         """Asocia el proyecto actual para sincronizar subtítulos y estilos en tiempo real."""
