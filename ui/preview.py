@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from bisect import bisect_right
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (
+    QComboBox,
     QGraphicsItem,
     QGraphicsScene,
     QGraphicsView,
@@ -44,16 +46,17 @@ def _format_mm_ss(ms: int) -> str:
     return f"{mins:02d}:{secs:02d}"
 
 
-def compute_safe_rect(scene_rect: QRectF) -> QRectF:
-    """Calcula el recuadro blanco de márgenes seguros según sea video corto (9:16) o largo (16:9)."""
+def compute_safe_rect(scene_rect: QRectF, mode: str = "auto") -> QRectF:
+    """Calcula el recuadro blanco de márgenes seguros para video largo (16:9) o corto (9:16)."""
     w = scene_rect.width()
     h = scene_rect.height()
-    if h > w:
+    is_vertical = (mode == "9:16") or (mode == "auto" and h > w)
+    if is_vertical:
         # Video corto / vertical (9:16): protege zona inferior de UI y bordes laterales
         left_pct, right_pct, top_pct, bottom_pct = 0.08, 0.08, 0.10, 0.16
     else:
-        # Video largo / horizontal (16:9): márgenes simétricos del 8%
-        left_pct, right_pct, top_pct, bottom_pct = 0.08, 0.08, 0.08, 0.08
+        # Video largo / panorámico (16:9): márgenes seguros panorámicos
+        left_pct, right_pct, top_pct, bottom_pct = 0.05, 0.05, 0.06, 0.06
 
     x = scene_rect.left() + w * left_pct
     y = scene_rect.top() + h * top_pct
@@ -68,6 +71,7 @@ class SafeAreaItem(QGraphicsItem):
     def __init__(self, scene_rect: QRectF) -> None:
         super().__init__()
         self._scene_rect = QRectF(scene_rect)
+        self._mode: str = "auto"
         self.setZValue(5.0)
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
 
@@ -77,24 +81,37 @@ class SafeAreaItem(QGraphicsItem):
         self._scene_rect = QRectF(rect)
         self.update()
 
+    def set_mode(self, mode: str) -> None:
+        """Fija el modo de márgenes ('auto', '16:9', '9:16')."""
+        self._mode = mode
+        self.update()
+
     def boundingRect(self) -> QRectF:
         """Devuelve el rectángulo delimitador del área segura."""
         return self._scene_rect
 
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
-        """Dibuja el recuadro blanco discontinuo, esquinas guía y etiqueta de formato."""
-        safe = compute_safe_rect(self._scene_rect)
+        """Dibuja el recuadro blanco con lápices cosméticos nítidos en cualquier resolución."""
+        safe = compute_safe_rect(self._scene_rect, mode=self._mode)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        pen_dash = QPen(QColor(255, 255, 255, 210), 1.5, Qt.PenStyle.DashLine)
+        # Trazo oscuro de contraste debajo del blanco para que destaque sobre cualquier escena
+        pen_bg = QPen(QColor(0, 0, 0, 160), 3.5, Qt.PenStyle.DashLine)
+        pen_bg.setCosmetic(True)
+        painter.setPen(pen_bg)
+        painter.drawRect(safe)
+
+        pen_dash = QPen(QColor(255, 255, 255, 240), 2.0, Qt.PenStyle.DashLine)
+        pen_dash.setCosmetic(True)
         painter.setPen(pen_dash)
         painter.drawRect(safe)
 
         # Esquinas blancas sólidas para mayor claridad visual
-        pen_corner = QPen(QColor(255, 255, 255, 245), 2.5, Qt.PenStyle.SolidLine)
+        pen_corner = QPen(QColor(255, 255, 255, 255), 3.0, Qt.PenStyle.SolidLine)
+        pen_corner.setCosmetic(True)
         painter.setPen(pen_corner)
-        c = min(18.0, safe.width() * 0.1, safe.height() * 0.1)
+        c = min(32.0, safe.width() * 0.08, safe.height() * 0.08)
         l, t, r, b = safe.left(), safe.top(), safe.right(), safe.bottom()
         painter.drawLine(int(l), int(t), int(l + c), int(t))
         painter.drawLine(int(l), int(t), int(l), int(t + c))
@@ -105,11 +122,19 @@ class SafeAreaItem(QGraphicsItem):
         painter.drawLine(int(r), int(b), int(r - c), int(b))
         painter.drawLine(int(r), int(b), int(r), int(b - c))
 
-        label = "Márgenes seguros (9:16)" if self._scene_rect.height() > self._scene_rect.width() else "Márgenes seguros (16:9)"
-        font = QFont("Segoe UI", 9)
+        is_vert = (self._mode == "9:16") or (self._mode == "auto" and self._scene_rect.height() > self._scene_rect.width())
+        label = "Márgenes 9:16 Vertical" if is_vert else "Márgenes 16:9 Panorámico"
+        font_px = max(12, int(round(self._scene_rect.height() * 0.025)))
+        font = QFont("Segoe UI")
+        font.setPixelSize(font_px)
+        font.setBold(True)
         painter.setFont(font)
-        painter.setPen(QColor(255, 255, 255, 210))
-        painter.drawText(int(l + 6), int(t + 16), label)
+        pad_x = max(8.0, self._scene_rect.width() * 0.01)
+        pad_y = font_px + max(6.0, self._scene_rect.height() * 0.008)
+        painter.setPen(QColor(0, 0, 0, 200))
+        painter.drawText(int(l + pad_x + 1), int(t + pad_y + 1), label)
+        painter.setPen(QColor(255, 255, 255, 240))
+        painter.drawText(int(l + pad_x), int(t + pad_y), label)
 
         painter.restore()
 
@@ -127,11 +152,17 @@ class SubtitleOverlayItem(QGraphicsItem):
         self._text: str = ""
         self._style: Style = Style(id="default")
         self._ref_height: int = 1080
+        self._margin_mode: str = "auto"
         self._on_position_changed = on_position_changed
         self._dragging = False
         self.setZValue(10.0)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def set_margin_mode(self, mode: str) -> None:
+        """Establece el modo de márgenes ('auto', '16:9', '9:16')."""
+        self._margin_mode = mode
+        self.update()
 
     def set_scene_rect(self, rect: QRectF) -> None:
         """Actualiza el área de dibujo del overlay."""
@@ -178,7 +209,7 @@ class SubtitleOverlayItem(QGraphicsItem):
             painter.restore()
             return
 
-        safe = compute_safe_rect(self._rect)
+        safe = compute_safe_rect(self._rect, mode=self._margin_mode)
         line_height = metrics.lineSpacing()
         total_height = line_height * len(lineas)
         scale = self._rect.height() / float(self._ref_height)
@@ -229,7 +260,7 @@ class SubtitleOverlayItem(QGraphicsItem):
 
     def move_to_scene_point(self, x: float, y: float) -> tuple[int, int]:
         """Mueve el subtítulo al punto (x, y) clampeado al recuadro blanco y devuelve (alignment, margin_v)."""
-        safe = compute_safe_rect(self._rect)
+        safe = compute_safe_rect(self._rect, mode=self._margin_mode)
         clamped_x = max(safe.left(), min(safe.right(), x))
         clamped_y = max(safe.top(), min(safe.bottom(), y))
 
@@ -331,6 +362,7 @@ class PreviewWidget(QWidget):
         self._tmp_dir = tempfile.TemporaryDirectory(prefix="sub_preview_")
         self._worker: _PreviewWorker | None = None
         self._project: Project | None = None
+        self._segment_starts: list[int] = []
         self._current_ms: int = 0
         self._duration_ms: int = 0
         self._slider_pressed: bool = False
@@ -401,12 +433,20 @@ class PreviewWidget(QWidget):
         self.btn_toggle_margins.setToolTip("Mostrar u ocultar el recuadro blanco de márgenes máximos")
         self.btn_toggle_margins.toggled.connect(self.safe_area_item.setVisible)
 
+        self.combo_margin_format = QComboBox()
+        self.combo_margin_format.addItem("Auto", "auto")
+        self.combo_margin_format.addItem("16:9 Panorámico", "16:9")
+        self.combo_margin_format.addItem("9:16 Vertical", "9:16")
+        self.combo_margin_format.setToolTip("Formato del recuadro blanco de márgenes")
+        self.combo_margin_format.currentIndexChanged.connect(self._on_margin_format_changed)
+
         controls.addWidget(self.btn_play_pause)
         controls.addWidget(self.btn_stop)
         controls.addWidget(self.slider_position, stretch=1)
         controls.addWidget(self.lbl_time)
         controls.addWidget(self.btn_mute)
         controls.addWidget(self.btn_toggle_margins)
+        controls.addWidget(self.combo_margin_format)
         layout.addLayout(controls)
 
     def _setup_player(self) -> None:
@@ -472,9 +512,15 @@ class PreviewWidget(QWidget):
         self.video_resolution_detected.emit(w, h)
         self.refresh_overlay()
 
+    def _on_margin_format_changed(self, _index: int) -> None:
+        mode = str(self.combo_margin_format.currentData() or "auto")
+        self.safe_area_item.set_mode(mode)
+        self.overlay_item.set_margin_mode(mode)
+
     def set_project(self, project: Project) -> None:
         """Asocia el proyecto actual para sincronizar subtítulos y estilos en tiempo real."""
         self._project = project
+        self._segment_starts = [seg.start_ms for seg in project.segments]
         if project.width > 0 and project.height > 0:
             aspect = project.width / float(project.height)
             scene_h = 360.0
@@ -532,9 +578,13 @@ class PreviewWidget(QWidget):
         self.overlay_item.set_subtitle(seg.text, style, ref_height=self._project.height)
 
     def _find_segment_at(self, ms: int) -> Segment | None:
-        if self._project is None:
+        if self._project is None or not self._project.segments:
             return None
-        for seg in self._project.segments:
+        if len(self._segment_starts) != len(self._project.segments):
+            self._segment_starts = [seg.start_ms for seg in self._project.segments]
+        idx = bisect_right(self._segment_starts, ms) - 1
+        if idx >= 0:
+            seg = self._project.segments[idx]
             if seg.start_ms <= ms <= seg.end_ms:
                 return seg
         return None

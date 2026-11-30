@@ -65,11 +65,32 @@ def test_main_window_resegmenta_por_largo_de_letras() -> None:
 
     win.spin_max_lines.setValue(1)
     win.spin_max_chars.setValue(15)
+    win.apply_segmentation()
     assert len(win.project.segments) >= 3
     for seg in win.project.segments:
         assert "\n" not in seg.text
         assert len(seg.text) <= 15
 
+    win.close()
+
+
+def test_main_window_edicion_fluida_video_largo() -> None:
+    """Cargar y editar 2500 segmentos (video largo ~30 min) debe ser rápido sin bloqueos."""
+    _get_app()
+    win = MainWindow()
+    segmentos = [
+        Segment(id=i + 1, start_ms=i * 700, end_ms=i * 700 + 650, text=f"Bloque {i + 1}")
+        for i in range(2500)
+    ]
+    win.project.segments = segmentos
+    win._segment_starts = [s.start_ms for s in segmentos]
+    win.subtitle_list.set_segments(segmentos)
+    win.preview_widget.set_project(win.project)
+
+    win.subtitle_list.selectRow(1500)
+    win.live_text_edit.setPlainText("Editado en video largo")
+    assert win.project.segments[1500].text == "Editado en video largo"
+    assert win.subtitle_list.item(1500, 3).text() == "Editado en video largo"
     win.close()
 
 

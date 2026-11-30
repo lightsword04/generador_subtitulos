@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import tempfile
 import threading
+from bisect import bisect_right
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
@@ -317,9 +318,15 @@ class MainWindow(QMainWindow):
         self._worker: TranscriptionWorker | None = None
         self._render_worker: RenderWorker | None = None
         self._raw_segments: list[Segment] = []
+        self._segment_starts: list[int] = []
         self._syncing_editor: bool = False
         self._syncing_playback: bool = False
         self._syncing_segmentation_ui: bool = False
+
+        self._resegment_timer = QTimer(self)
+        self._resegment_timer.setSingleShot(True)
+        self._resegment_timer.setInterval(250)
+        self._resegment_timer.timeout.connect(self.apply_segmentation)
 
         self._setup_ui()
         self.preview_widget.set_project(self.project)
@@ -554,6 +561,7 @@ class MainWindow(QMainWindow):
         """Carga un proyecto .json y actualiza la interfaz y reproductor."""
         self.project = load_project(path)
         self._raw_segments = [seg.model_copy(deep=True) for seg in self.project.segments]
+        self._segment_starts = [seg.start_ms for seg in self.project.segments]
         media_path = Path(self.project.audio_path) if self.project.audio_path else None
         self.lbl_media.setText(media_path.name if media_path else "Sin archivo")
         self.spin_fps.setValue(self.project.fps)
@@ -718,6 +726,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         self._raw_segments = [seg.model_copy(deep=True) for seg in raw_segments]
         self.project.segments = segments
+        self._segment_starts = [seg.start_ms for seg in segments]
         if detected_lang:
             self.project.language = detected_lang
         self.subtitle_list.set_segments(segments)
@@ -758,7 +767,7 @@ class MainWindow(QMainWindow):
         finally:
             self._syncing_segmentation_ui = False
         if self._raw_segments or self.project.segments:
-            self.apply_segmentation()
+            self._resegment_timer.start()
 
     def apply_segmentation(self) -> None:
         """Re-segmenta los subtítulos con el máximo de letras, líneas y palabras elegido."""
@@ -773,6 +782,7 @@ class MainWindow(QMainWindow):
             max_words=max_words_val if max_words_val > 0 else None,
         )
         self.project.segments = segmented
+        self._segment_starts = [seg.start_ms for seg in segmented]
         self.subtitle_list.set_segments(segmented)
         self.preview_widget.set_project(self.project)
         if segmented:
@@ -798,12 +808,13 @@ class MainWindow(QMainWindow):
 
     def _on_segments_changed(self, segments: list[Segment]) -> None:
         self.project.segments = segments
+        self._segment_starts = [seg.start_ms for seg in segments]
         row = self.subtitle_list.currentRow()
         if 0 <= row < len(self.project.segments):
             self._syncing_editor = True
             self.live_text_edit.setPlainText(self.project.segments[row].text)
             self._syncing_editor = False
-        self.preview_widget.set_project(self.project)
+        self.preview_widget.refresh_overlay()
 
     def _on_segment_selected(self, row: int) -> None:
         if not (0 <= row < len(self.project.segments)):
@@ -826,21 +837,21 @@ class MainWindow(QMainWindow):
             return
         nuevo_texto = self.live_text_edit.toPlainText()
         self.project.segments[row].text = nuevo_texto
-        item = self.subtitle_list.item(row, 3)
-        if item is not None and item.text() != nuevo_texto:
-            self.subtitle_list.blockSignals(True)
-            item.setText(nuevo_texto)
-            self.subtitle_list.blockSignals(False)
+        self.subtitle_list.update_row_text(row, nuevo_texto)
         self.preview_widget.refresh_overlay()
 
     def _on_playback_position_changed(self, position_ms: int) -> None:
-        for idx, seg in enumerate(self.project.segments):
-            if seg.start_ms <= position_ms <= seg.end_ms:
-                if self.subtitle_list.currentRow() != idx:
-                    self._syncing_playback = True
-                    self.subtitle_list.selectRow(idx)
-                    self._syncing_playback = False
-                break
+        if not self.project.segments:
+            return
+        if len(self._segment_starts) != len(self.project.segments):
+            self._segment_starts = [seg.start_ms for seg in self.project.segments]
+        idx = bisect_right(self._segment_starts, position_ms) - 1
+        if idx >= 0:
+            seg = self.project.segments[idx]
+            if seg.start_ms <= position_ms <= seg.end_ms and self.subtitle_list.currentRow() != idx:
+                self._syncing_playback = True
+                self.subtitle_list.selectRow(idx)
+                self._syncing_playback = False
 
     def _on_video_resolution_detected(self, width: int, height: int) -> None:
         """Actualiza automáticamente el ancho y alto del proyecto con la resolución real del video."""
@@ -868,6 +879,7 @@ class MainWindow(QMainWindow):
             text="Nuevo subtítulo",
         )
         self.project.segments.append(nuevo)
+        self._segment_starts = [seg.start_ms for seg in self.project.segments]
         self.subtitle_list.set_segments(self.project.segments)
         self.subtitle_list.selectRow(len(self.project.segments) - 1)
         self.preview_widget.set_project(self.project)
@@ -879,6 +891,7 @@ class MainWindow(QMainWindow):
         self.project.segments.pop(row)
         for idx, seg in enumerate(self.project.segments, start=1):
             seg.id = idx
+        self._segment_starts = [seg.start_ms for seg in self.project.segments]
         self.subtitle_list.set_segments(self.project.segments)
         self.preview_widget.set_project(self.project)
         if self.project.segments:
@@ -890,16 +903,14 @@ class MainWindow(QMainWindow):
 
     def _on_style_changed(self, style: Style) -> None:
         self.project.styles[style.id] = style
-        self.preview_widget.set_project(self.project)
+        self.preview_widget.refresh_overlay()
 
     def _on_effects_changed(self, effect_in: EffectRef, effect_out: EffectRef) -> None:
         row = self.subtitle_list.currentRow()
         if 0 <= row < len(self.project.segments):
             self.project.segments[row].effect_in = effect_in
             self.project.segments[row].effect_out = effect_out
-            self.subtitle_list.set_segments(self.project.segments)
-            self.subtitle_list.selectRow(row)
-            self.preview_widget.set_project(self.project)
+            self.preview_widget.refresh_overlay()
 
     def _on_load_media_dialog(self) -> None:
         ruta, _ = QFileDialog.getOpenFileName(

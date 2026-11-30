@@ -75,11 +75,12 @@ def test_main_window_tiene_preview_integrado() -> None:
 
 def test_margenes_seguros_video_largo_y_corto_y_arrastre() -> None:
     """Valida recuadro blanco en 16:9 y 9:16, toggle visible y clamping al mover subtítulo."""
-    safe_largo = compute_safe_rect(QRectF(0, 0, 1920, 1080))
+    safe_largo = compute_safe_rect(QRectF(0, 0, 1920, 1080), mode="16:9")
+    assert safe_largo.left() == 1920 * 0.05
     assert safe_largo.width() < 1920
     assert safe_largo.height() < 1080
 
-    safe_corto = compute_safe_rect(QRectF(0, 0, 1080, 1920))
+    safe_corto = compute_safe_rect(QRectF(0, 0, 1080, 1920), mode="9:16")
     assert safe_corto.top() == 1920 * 0.10
     assert safe_corto.bottom() == 1920 * (1.0 - 0.16)
 
@@ -91,8 +92,12 @@ def test_margenes_seguros_video_largo_y_corto_y_arrastre() -> None:
     win.subtitle_list.set_segments(win.project.segments)
     win.preview_widget.set_project(win.project)
 
-    # El recuadro blanco debe estar visible por defecto y poder ocultarse
+    # El recuadro blanco debe estar visible por defecto y poder ocultarse o cambiar entre 16:9 y 9:16
     assert win.preview_widget.safe_area_item.isVisible()
+    win.preview_widget.combo_margin_format.setCurrentIndex(1)  # 16:9 Panorámico
+    assert win.preview_widget.safe_area_item._mode == "16:9"
+    win.preview_widget.combo_margin_format.setCurrentIndex(2)  # 9:16 Vertical
+    assert win.preview_widget.safe_area_item._mode == "9:16"
     win.preview_widget.btn_toggle_margins.setChecked(False)
     assert not win.preview_widget.safe_area_item.isVisible()
     win.preview_widget.btn_toggle_margins.setChecked(True)
