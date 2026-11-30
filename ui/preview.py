@@ -186,6 +186,7 @@ class PreviewWidget(QWidget):
     """Reproductor de video con subtítulos en vivo encima y controles de transporte."""
 
     playback_position_changed = Signal(int)
+    video_resolution_detected = Signal(int, int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -195,6 +196,7 @@ class PreviewWidget(QWidget):
         self._current_ms: int = 0
         self._duration_ms: int = 0
         self._slider_pressed: bool = False
+        self._pending_first_frame: bool = False
 
         self._scene_rect = QRectF(0, 0, 640, 360)
         self._setup_ui()
@@ -267,6 +269,8 @@ class PreviewWidget(QWidget):
         self.media_player.positionChanged.connect(self._on_position_changed)
         self.media_player.durationChanged.connect(self._on_duration_changed)
         self.media_player.playbackStateChanged.connect(self._on_playback_state_changed)
+        self.media_player.mediaStatusChanged.connect(self._on_media_status_changed)
+        self.video_item.nativeSizeChanged.connect(self._on_native_size_changed)
 
         self.btn_play_pause.clicked.connect(self.toggle_play_pause)
         self.btn_stop.clicked.connect(self.stop_playback)
@@ -281,13 +285,39 @@ class PreviewWidget(QWidget):
         self.graphics_view.fitInView(self._scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
 
     def set_media(self, path: Path | None) -> None:
-        """Carga un archivo de video o audio en el reproductor."""
+        """Carga un archivo de video o audio en el reproductor y muestra el primer frame."""
         self.media_player.stop()
+        self._current_ms = 0
         if path is not None and path.exists():
+            self._pending_first_frame = True
             self.media_player.setSource(QUrl.fromLocalFile(str(path.resolve())))
         else:
+            self._pending_first_frame = False
             self.media_player.setSource(QUrl())
-        self._current_ms = 0
+        self.refresh_overlay()
+
+    def _on_media_status_changed(self, status: QMediaPlayer.MediaStatus) -> None:
+        """Al terminar de cargar el archivo, pausa en el frame 0 para mostrar imagen inmediata."""
+        if self._pending_first_frame and status in (
+            QMediaPlayer.MediaStatus.LoadedMedia,
+            QMediaPlayer.MediaStatus.BufferedMedia,
+        ):
+            self._pending_first_frame = False
+            self.media_player.pause()
+            self.media_player.setPosition(0)
+
+    def _on_native_size_changed(self, size) -> None:
+        """Ajusta automáticamente la relación de aspecto (ej. 9:16 vertical o 16:9 horizontal)."""
+        w = int(round(size.width()))
+        h = int(round(size.height()))
+        if w <= 0 or h <= 0:
+            return
+        self._scene_rect = QRectF(0, 0, float(w), float(h))
+        self.scene.setSceneRect(self._scene_rect)
+        self.video_item.setSize(self._scene_rect.size())
+        self.overlay_item.set_scene_rect(self._scene_rect)
+        self.graphics_view.fitInView(self._scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
+        self.video_resolution_detected.emit(w, h)
         self.refresh_overlay()
 
     def set_project(self, project: Project) -> None:

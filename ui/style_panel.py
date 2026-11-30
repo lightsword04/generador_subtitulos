@@ -158,7 +158,7 @@ class StylePanel(QWidget):
         self._updating = True
         try:
             self._style = style.model_copy(deep=True)
-            self.font_combo.setCurrentFont(QFont(self._style.font_name))
+            self.font_combo.setCurrentFont(QFont(self._style.font_name, 10))
             self.spin_font_size.setValue(int(self._style.font_size))
             self.chk_bold.setChecked(self._style.bold)
             self.chk_uppercase.setChecked(self._style.uppercase)

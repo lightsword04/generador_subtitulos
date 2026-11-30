@@ -489,6 +489,7 @@ class MainWindow(QMainWindow):
         self.btn_add_segment.clicked.connect(self._on_add_segment)
         self.btn_delete_segment.clicked.connect(self._on_delete_segment)
         self.preview_widget.playback_position_changed.connect(self._on_playback_position_changed)
+        self.preview_widget.video_resolution_detected.connect(self._on_video_resolution_detected)
 
         self.style_panel.style_changed.connect(self._on_style_changed)
         self.style_panel.effects_changed.connect(self._on_effects_changed)
@@ -738,6 +739,12 @@ class MainWindow(QMainWindow):
                     self.subtitle_list.selectRow(idx)
                     self._syncing_playback = False
                 break
+
+    def _on_video_resolution_detected(self, width: int, height: int) -> None:
+        """Actualiza automáticamente el ancho y alto del proyecto con la resolución real del video."""
+        if width > 0 and height > 0:
+            self.project.width = width
+            self.project.height = height
 
     def _on_add_segment(self) -> None:
         start_ms = self.preview_widget._current_ms
