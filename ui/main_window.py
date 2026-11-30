@@ -1,4 +1,4 @@
-"""Ventana principal de la aplicación en PySide6."""
+"""Ventana principal de la aplicación en PySide6 con reproductor y edición en vivo."""
 
 from __future__ import annotations
 
@@ -6,18 +6,25 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
+    QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -35,6 +42,145 @@ from renderers.overlay_alpha import render_overlay_alpha
 from ui.preview import PreviewWidget
 from ui.style_panel import StylePanel
 from ui.subtitle_list import SubtitleListWidget
+
+DARK_STYLESHEET = """
+QMainWindow, QWidget {
+    background-color: #16181D;
+    color: #E6E8EC;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 13px;
+}
+QGroupBox {
+    background-color: #1F2229;
+    border: 1px solid #2E333D;
+    border-radius: 8px;
+    margin-top: 12px;
+    padding: 12px 10px 10px 10px;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0 6px;
+    color: #9BA4B5;
+}
+QPushButton {
+    background-color: #272B35;
+    border: 1px solid #383E4C;
+    border-radius: 6px;
+    padding: 6px 12px;
+    color: #E6E8EC;
+    font-weight: 500;
+}
+QPushButton:hover {
+    background-color: #323846;
+    border-color: #4C5568;
+}
+QPushButton:pressed {
+    background-color: #1F232B;
+}
+QPushButton:disabled {
+    background-color: #1D2027;
+    color: #636B7A;
+    border-color: #262A33;
+}
+QPushButton#primaryButton {
+    background-color: #2F80ED;
+    border: 1px solid #3B8CF5;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QPushButton#primaryButton:hover {
+    background-color: #3B8CF5;
+}
+QPushButton#exportButton {
+    background-color: #1E6F4E;
+    border: 1px solid #278B62;
+    color: #FFFFFF;
+    font-weight: 600;
+    padding: 8px 14px;
+}
+QPushButton#exportButton:hover {
+    background-color: #278B62;
+}
+QPushButton#dangerButton {
+    background-color: #7A2A2A;
+    border: 1px solid #963636;
+    color: #FFFFFF;
+}
+QPushButton#dangerButton:hover {
+    background-color: #963636;
+}
+QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTableWidget {
+    background-color: #111317;
+    border: 1px solid #2E333D;
+    border-radius: 6px;
+    padding: 4px 8px;
+    color: #F0F2F5;
+    selection-background-color: #2F80ED;
+}
+QTableWidget {
+    gridline-color: #252932;
+    alternate-background-color: #191C22;
+}
+QHeaderView::section {
+    background-color: #1F2229;
+    color: #AEB6C4;
+    border: none;
+    border-bottom: 1px solid #2E333D;
+    padding: 6px;
+    font-weight: 600;
+}
+QTabWidget::pane {
+    border: 1px solid #2E333D;
+    border-radius: 8px;
+    background-color: #1A1D24;
+    padding: 4px;
+}
+QTabBar::tab {
+    background-color: #1F2229;
+    color: #9BA4B5;
+    padding: 8px 16px;
+    margin-right: 4px;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    border: 1px solid #2E333D;
+    border-bottom: none;
+}
+QTabBar::tab:selected {
+    background-color: #2F80ED;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QProgressBar {
+    background-color: #111317;
+    border: 1px solid #2E333D;
+    border-radius: 6px;
+    text-align: center;
+    color: #FFFFFF;
+    min-height: 18px;
+}
+QProgressBar::chunk {
+    background-color: #2F80ED;
+    border-radius: 5px;
+}
+QSlider::groove:horizontal {
+    height: 6px;
+    background: #2A2F3A;
+    border-radius: 3px;
+}
+QSlider::handle:horizontal {
+    background: #2F80ED;
+    width: 14px;
+    height: 14px;
+    margin: -4px 0;
+    border-radius: 7px;
+}
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+"""
 
 
 class TranscriptionWorker(QThread):
@@ -150,12 +296,13 @@ class RenderWorker(QThread):
 
 
 class MainWindow(QMainWindow):
-    """Ventana principal del Generador de Subtítulos."""
+    """Ventana principal del Generador de Subtítulos con vista previa en vivo."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Generador de Subtítulos - DaVinci Resolve")
-        self.resize(1100, 720)
+        self.setWindowTitle("Generador de Subtítulos — DaVinci Resolve")
+        self.resize(1320, 820)
+        self.setStyleSheet(DARK_STYLESHEET)
 
         self.project = Project(
             audio_path="",
@@ -163,29 +310,41 @@ class MainWindow(QMainWindow):
         )
         self._worker: TranscriptionWorker | None = None
         self._render_worker: RenderWorker | None = None
+        self._syncing_editor: bool = False
+        self._syncing_playback: bool = False
 
         self._setup_ui()
+        self.preview_widget.set_project(self.project)
 
     def _setup_ui(self) -> None:
         central = QWidget(self)
         self.setCentralWidget(central)
         self.root_layout = QVBoxLayout(central)
+        self.root_layout.setContentsMargins(12, 10, 12, 10)
+        self.root_layout.setSpacing(10)
 
-        # Barra superior de archivo, modelo y controles de transcripción
+        # 1. Barra superior (archivo, proyecto, transcripción)
         top_bar = QHBoxLayout()
-        self.btn_load_media = QPushButton("Cargar Audio/Video")
-        self.btn_open_project = QPushButton("Abrir Proyecto")
-        self.btn_save_project = QPushButton("Guardar Proyecto")
+        top_bar.setSpacing(8)
+        self.btn_load_media = QPushButton("📂 Cargar Video/Audio")
+        self.btn_open_project = QPushButton("Abrir JSON")
+        self.btn_save_project = QPushButton("Guardar JSON")
+
         self.lbl_media = QLabel("Sin archivo cargado")
+        self.lbl_media.setStyleSheet("color: #9BA4B5; padding: 0 6px;")
 
         self.combo_model = QComboBox()
         self.combo_model.addItems(["small", "medium", "large-v3", "tiny"])
+        self.combo_model.setToolTip("Modelo Whisper (tiny es más rápido; small/medium más precisos)")
 
         self.combo_mode = QComboBox()
         self.combo_mode.addItems(["clasico", "tiktok"])
+        self.combo_mode.setToolTip("Clásico: hasta 2 líneas. TikTok: 1 a 3 palabras por pantalla")
 
-        self.btn_transcribe = QPushButton("Transcribir")
+        self.btn_transcribe = QPushButton("✨ Transcribir")
+        self.btn_transcribe.setObjectName("primaryButton")
         self.btn_cancel = QPushButton("Cancelar")
+        self.btn_cancel.setObjectName("dangerButton")
         self.btn_cancel.setEnabled(False)
 
         top_bar.addWidget(self.btn_load_media)
@@ -200,22 +359,61 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(self.btn_cancel)
         self.root_layout.addLayout(top_bar)
 
-        # Área principal (lista de subtítulos, vista previa y panel de estilos/efectos)
-        self.main_content_layout = QHBoxLayout()
-        self.subtitle_list = SubtitleListWidget(self)
+        # 2. Área principal dividida con QSplitter
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        splitter.setHandleWidth(6)
+
+        # Columna izquierda: reproductor + editor rápido + lista de subtítulos
+        left_panel = QWidget(self)
+        left_layout = QVBoxLayout(left_panel)
+        left_layout.setContentsMargins(0, 0, 6, 0)
+        left_layout.setSpacing(8)
+
         self.preview_widget = PreviewWidget(self)
+        left_layout.addWidget(self.preview_widget, stretch=3)
+
+        # Editor en vivo del subtítulo seleccionado
+        editor_group = QGroupBox("Editar subtítulo seleccionado (en vivo sobre el video)")
+        editor_layout = QVBoxLayout(editor_group)
+        editor_layout.setSpacing(6)
+        self.live_text_edit = QPlainTextEdit()
+        self.live_text_edit.setPlaceholderText("Selecciona un subtítulo abajo o transcribe un video para editar su texto aquí...")
+        self.live_text_edit.setMaximumHeight(74)
+        editor_layout.addWidget(self.live_text_edit)
+
+        editor_actions = QHBoxLayout()
+        self.btn_add_segment = QPushButton("+ Nuevo subtítulo")
+        self.btn_delete_segment = QPushButton("Eliminar seleccionado")
+        lbl_hint = QLabel("Atajo: Ctrl+Espacio para Reproducir/Pausar")
+        lbl_hint.setStyleSheet("color: #7E8799; font-size: 12px;")
+        editor_actions.addWidget(self.btn_add_segment)
+        editor_actions.addWidget(self.btn_delete_segment)
+        editor_actions.addStretch(1)
+        editor_actions.addWidget(lbl_hint)
+        editor_layout.addLayout(editor_actions)
+        left_layout.addWidget(editor_group)
+
+        self.subtitle_list = SubtitleListWidget(self)
+        self.subtitle_list.setAlternatingRowColors(True)
+        left_layout.addWidget(self.subtitle_list, stretch=2)
+
+        splitter.addWidget(left_panel)
+
+        # Columna derecha: pestañas ordenadas (Estilo/Efectos y Exportar/Render)
+        self.right_tabs = QTabWidget(self)
+
         self.style_panel = StylePanel(self)
+        style_scroll = QScrollArea()
+        style_scroll.setWidgetResizable(True)
+        style_scroll.setWidget(self.style_panel)
+        self.right_tabs.addTab(style_scroll, "🎨 Estilo y Efectos")
 
-        right_col = QVBoxLayout()
-        right_col.addWidget(self.preview_widget, stretch=1)
-        right_col.addWidget(self.style_panel, stretch=1)
+        export_tab = QWidget()
+        export_layout = QVBoxLayout(export_tab)
+        export_layout.setSpacing(12)
 
-        self.main_content_layout.addWidget(self.subtitle_list, stretch=2)
-        self.main_content_layout.addLayout(right_col, stretch=1)
-        self.root_layout.addLayout(self.main_content_layout, stretch=1)
-
-        # Barra de exportación, fps y offset
-        export_bar = QHBoxLayout()
+        timeline_group = QGroupBox("Sincronización con DaVinci Resolve")
+        timeline_form = QFormLayout(timeline_group)
         self.spin_fps = QDoubleSpinBox()
         self.spin_fps.setRange(1.0, 120.0)
         self.spin_fps.setDecimals(2)
@@ -227,33 +425,56 @@ class MainWindow(QMainWindow):
         self.spin_offset.setSuffix(" ms")
         self.spin_offset.setValue(self.project.offset_ms)
 
-        self.btn_export_srt = QPushButton("Exportar SRT")
-        self.btn_export_ass = QPushButton("Exportar ASS")
-        self.btn_export_fcpxml = QPushButton("Exportar FCPXML")
-        self.btn_render_overlay = QPushButton("Overlay Alpha (.mov)")
-        self.btn_render_burn = QPushButton("Video Quemado")
+        timeline_form.addRow("FPS del timeline:", self.spin_fps)
+        timeline_form.addRow("Desfase (offset):", self.spin_offset)
+        export_layout.addWidget(timeline_group)
 
-        export_bar.addWidget(QLabel("FPS:"))
-        export_bar.addWidget(self.spin_fps)
-        export_bar.addWidget(QLabel("Offset:"))
-        export_bar.addWidget(self.spin_offset)
-        export_bar.addStretch(1)
-        export_bar.addWidget(self.btn_export_srt)
-        export_bar.addWidget(self.btn_export_ass)
-        export_bar.addWidget(self.btn_export_fcpxml)
-        export_bar.addWidget(self.btn_render_overlay)
-        export_bar.addWidget(self.btn_render_burn)
-        self.root_layout.addLayout(export_bar)
+        files_group = QGroupBox("Exportar archivos de subtítulos")
+        files_layout = QVBoxLayout(files_group)
+        files_layout.setSpacing(8)
+        self.btn_export_srt = QPushButton("Exportar SRT (pista de subtítulos)")
+        self.btn_export_srt.setObjectName("exportButton")
+        self.btn_export_ass = QPushButton("Exportar ASS (con estilos y efectos)")
+        self.btn_export_ass.setObjectName("exportButton")
+        self.btn_export_fcpxml = QPushButton("Exportar FCPXML (títulos para Resolve)")
+        self.btn_export_fcpxml.setObjectName("exportButton")
+        files_layout.addWidget(self.btn_export_srt)
+        files_layout.addWidget(self.btn_export_ass)
+        files_layout.addWidget(self.btn_export_fcpxml)
+        export_layout.addWidget(files_group)
 
-        # Barra de progreso y estado
+        render_group = QGroupBox("Renderizar video con FFmpeg + libass")
+        render_layout = QVBoxLayout(render_group)
+        render_layout.setSpacing(8)
+        self.btn_render_overlay = QPushButton("🎬 Render Overlay Alpha (.mov ProRes 4444)")
+        self.btn_render_overlay.setObjectName("primaryButton")
+        self.btn_render_burn = QPushButton("🔥 Render Video con Subtítulos Quemados (.mp4)")
+        self.btn_render_burn.setObjectName("primaryButton")
+        render_layout.addWidget(self.btn_render_overlay)
+        render_layout.addWidget(self.btn_render_burn)
+        export_layout.addWidget(render_group)
+        export_layout.addStretch(1)
+
+        self.right_tabs.addTab(export_tab, "🚀 Exportar y Render")
+        splitter.addWidget(self.right_tabs)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        self.root_layout.addWidget(splitter, stretch=1)
+
+        # 3. Barra inferior de progreso y estado
         status_bar = QHBoxLayout()
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.lbl_status = QLabel("Listo")
+        self.lbl_status.setMinimumWidth(260)
         status_bar.addWidget(self.progress_bar, stretch=1)
         status_bar.addWidget(self.lbl_status)
         self.root_layout.addLayout(status_bar)
+
+        # Atajo de teclado para reproducir/pausar
+        self._shortcut_play = QShortcut(QKeySequence("Ctrl+Space"), self)
+        self._shortcut_play.activated.connect(self.preview_widget.toggle_play_pause)
 
         # Conexiones
         self.btn_load_media.clicked.connect(self._on_load_media_dialog)
@@ -261,12 +482,19 @@ class MainWindow(QMainWindow):
         self.btn_save_project.clicked.connect(self._on_save_project_dialog)
         self.btn_transcribe.clicked.connect(self.start_transcription)
         self.btn_cancel.clicked.connect(self.cancel_transcription)
+
         self.subtitle_list.segments_changed.connect(self._on_segments_changed)
         self.subtitle_list.segment_selected.connect(self._on_segment_selected)
+        self.live_text_edit.textChanged.connect(self._on_live_text_edited)
+        self.btn_add_segment.clicked.connect(self._on_add_segment)
+        self.btn_delete_segment.clicked.connect(self._on_delete_segment)
+        self.preview_widget.playback_position_changed.connect(self._on_playback_position_changed)
+
         self.style_panel.style_changed.connect(self._on_style_changed)
         self.style_panel.effects_changed.connect(self._on_effects_changed)
         self.spin_fps.valueChanged.connect(self._on_timeline_settings_changed)
         self.spin_offset.valueChanged.connect(self._on_timeline_settings_changed)
+
         self.btn_export_srt.clicked.connect(lambda: self._on_export_dialog("srt"))
         self.btn_export_ass.clicked.connect(lambda: self._on_export_dialog("ass"))
         self.btn_export_fcpxml.clicked.connect(lambda: self._on_export_dialog("fcpxml"))
@@ -274,18 +502,24 @@ class MainWindow(QMainWindow):
         self.btn_render_burn.clicked.connect(self._on_render_burn_dialog)
 
     def set_media_path(self, path: Path) -> None:
-        """Establece la ruta del audio/video activo en el proyecto."""
+        """Establece la ruta del audio/video activo y lo carga en el reproductor."""
         self.project.audio_path = str(path)
         self.lbl_media.setText(path.name)
+        self.preview_widget.set_media(path)
+        self.preview_widget.set_project(self.project)
 
     def load_project_from_path(self, path: Path) -> None:
-        """Carga un proyecto .json y actualiza la interfaz."""
+        """Carga un proyecto .json y actualiza la interfaz y reproductor."""
         self.project = load_project(path)
-        media_name = Path(self.project.audio_path).name if self.project.audio_path else "Sin archivo"
-        self.lbl_media.setText(media_name)
+        media_path = Path(self.project.audio_path) if self.project.audio_path else None
+        self.lbl_media.setText(media_path.name if media_path else "Sin archivo")
         self.spin_fps.setValue(self.project.fps)
         self.spin_offset.setValue(self.project.offset_ms)
         self.subtitle_list.set_segments(self.project.segments)
+        self.preview_widget.set_media(media_path)
+        self.preview_widget.set_project(self.project)
+        if self.project.segments:
+            self.subtitle_list.selectRow(0)
         self.lbl_status.setText(f"Proyecto cargado: {path.name}")
 
     def save_project_to_path(self, path: Path) -> Path:
@@ -367,6 +601,7 @@ class MainWindow(QMainWindow):
     def _start_render(self, kind: str, output_path: Path, video_path: Path | None = None) -> None:
         if self._render_worker is not None and self._render_worker.isRunning():
             return
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.lbl_status.setText("Renderizando...")
         self.btn_cancel.setEnabled(True)
@@ -407,16 +642,19 @@ class MainWindow(QMainWindow):
             self._start_render("burn_in", Path(ruta), video_path=Path(self.project.audio_path))
 
     def _on_render_finished(self, output_path: str) -> None:
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         self.lbl_status.setText(f"Render completado: {Path(output_path).name}")
         self.btn_cancel.setEnabled(False)
 
     def _on_render_failed(self, message: str) -> None:
+        self.progress_bar.setRange(0, 100)
         self.lbl_status.setText("Error en renderizado")
         self.btn_cancel.setEnabled(False)
         QMessageBox.critical(self, "Error de renderizado", message)
 
     def _on_render_cancelled(self) -> None:
+        self.progress_bar.setRange(0, 100)
         self.lbl_status.setText("Renderizado cancelado")
         self.btn_cancel.setEnabled(False)
 
@@ -431,6 +669,9 @@ class MainWindow(QMainWindow):
         if detected_lang:
             self.project.language = detected_lang
         self.subtitle_list.set_segments(segments)
+        self.preview_widget.set_project(self.project)
+        if segments:
+            self.subtitle_list.selectRow(0)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         self.lbl_status.setText(f"Transcripción completada ({len(segments)} subtítulos)")
@@ -454,16 +695,84 @@ class MainWindow(QMainWindow):
 
     def _on_segments_changed(self, segments: list[Segment]) -> None:
         self.project.segments = segments
+        row = self.subtitle_list.currentRow()
+        if 0 <= row < len(self.project.segments):
+            self._syncing_editor = True
+            self.live_text_edit.setPlainText(self.project.segments[row].text)
+            self._syncing_editor = False
+        self.preview_widget.set_project(self.project)
 
     def _on_segment_selected(self, row: int) -> None:
-        if 0 <= row < len(self.project.segments):
-            seg = self.project.segments[row]
-            self.style_panel.set_effects(seg.effect_in, seg.effect_out)
-            self.preview_widget.update_preview(self.project, timestamp_ms=seg.start_ms + 100)
+        if not (0 <= row < len(self.project.segments)):
+            return
+        seg = self.project.segments[row]
+        self.style_panel.set_effects(seg.effect_in, seg.effect_out)
+
+        self._syncing_editor = True
+        self.live_text_edit.setPlainText(seg.text)
+        self._syncing_editor = False
+
+        if not self._syncing_playback:
+            self.preview_widget.seek_to_ms(seg.start_ms)
+
+    def _on_live_text_edited(self) -> None:
+        if self._syncing_editor:
+            return
+        row = self.subtitle_list.currentRow()
+        if not (0 <= row < len(self.project.segments)):
+            return
+        nuevo_texto = self.live_text_edit.toPlainText()
+        self.project.segments[row].text = nuevo_texto
+        item = self.subtitle_list.item(row, 3)
+        if item is not None and item.text() != nuevo_texto:
+            self.subtitle_list.blockSignals(True)
+            item.setText(nuevo_texto)
+            self.subtitle_list.blockSignals(False)
+        self.preview_widget.refresh_overlay()
+
+    def _on_playback_position_changed(self, position_ms: int) -> None:
+        for idx, seg in enumerate(self.project.segments):
+            if seg.start_ms <= position_ms <= seg.end_ms:
+                if self.subtitle_list.currentRow() != idx:
+                    self._syncing_playback = True
+                    self.subtitle_list.selectRow(idx)
+                    self._syncing_playback = False
+                break
+
+    def _on_add_segment(self) -> None:
+        start_ms = self.preview_widget._current_ms
+        if self.project.segments and start_ms == 0:
+            start_ms = self.project.segments[-1].end_ms + 100
+        nuevo = Segment(
+            id=len(self.project.segments) + 1,
+            start_ms=start_ms,
+            end_ms=start_ms + 2000,
+            text="Nuevo subtítulo",
+        )
+        self.project.segments.append(nuevo)
+        self.subtitle_list.set_segments(self.project.segments)
+        self.subtitle_list.selectRow(len(self.project.segments) - 1)
+        self.preview_widget.set_project(self.project)
+
+    def _on_delete_segment(self) -> None:
+        row = self.subtitle_list.currentRow()
+        if not (0 <= row < len(self.project.segments)):
+            return
+        self.project.segments.pop(row)
+        for idx, seg in enumerate(self.project.segments, start=1):
+            seg.id = idx
+        self.subtitle_list.set_segments(self.project.segments)
+        self.preview_widget.set_project(self.project)
+        if self.project.segments:
+            self.subtitle_list.selectRow(min(row, len(self.project.segments) - 1))
+        else:
+            self._syncing_editor = True
+            self.live_text_edit.clear()
+            self._syncing_editor = False
 
     def _on_style_changed(self, style: Style) -> None:
         self.project.styles[style.id] = style
-        self.preview_widget.update_preview(self.project, timestamp_ms=self._current_preview_ms())
+        self.preview_widget.set_project(self.project)
 
     def _on_effects_changed(self, effect_in: EffectRef, effect_out: EffectRef) -> None:
         row = self.subtitle_list.currentRow()
@@ -472,22 +781,14 @@ class MainWindow(QMainWindow):
             self.project.segments[row].effect_out = effect_out
             self.subtitle_list.set_segments(self.project.segments)
             self.subtitle_list.selectRow(row)
-            self.preview_widget.update_preview(self.project, timestamp_ms=self._current_preview_ms())
-
-    def _current_preview_ms(self) -> int:
-        row = self.subtitle_list.currentRow()
-        if 0 <= row < len(self.project.segments):
-            return self.project.segments[row].start_ms + 100
-        if self.project.segments:
-            return self.project.segments[0].start_ms + 100
-        return 0
+            self.preview_widget.set_project(self.project)
 
     def _on_load_media_dialog(self) -> None:
         ruta, _ = QFileDialog.getOpenFileName(
             self,
             "Seleccionar audio o video",
             "",
-            "Multimedia (*.wav *.mp3 *.m4a *.mp4 *.mov *.mkv);;Todos (*.*)",
+            "Multimedia (*.mp4 *.mov *.mkv *.avi *.wav *.mp3 *.m4a);;Todos (*.*)",
         )
         if ruta:
             self.set_media_path(Path(ruta))
@@ -516,7 +817,7 @@ class MainWindow(QMainWindow):
             self.save_project_to_path(Path(ruta))
 
     def closeEvent(self, event) -> None:
-        """Asegura el cierre limpio de los hilos en segundo plano."""
+        """Asegura el cierre limpio de los hilos y del reproductor."""
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(5000)
