@@ -6,12 +6,15 @@ import pysubs2
 import pytest
 
 from core.errors import ArchivoNoEncontradoError
-from core.models import Project, Segment, Style
+from core.models import EffectRef, Project, Segment, Style
 from exporters.ass import AssExporter
 from styles.style_engine import (
+    delete_preset,
     hex_to_ass_color,
     list_presets,
     load_preset,
+    load_preset_bundle,
+    save_preset,
     style_to_ssa_style,
 )
 
@@ -90,3 +93,36 @@ def test_ass_exporter_estilos_y_eventos(tmp_path: Path) -> None:
     assert cargado.styles["tiktok"].primarycolor == pysubs2.Color(255, 0, 0, 0)
     assert len(cargado.events) == 1
     assert cargado.events[0].text == r"HOLA\NMUNDO"
+
+
+def test_guardar_cargar_y_eliminar_preset_completo(tmp_path: Path) -> None:
+    """save_preset debe guardar todas las propiedades de Style más effect_in y effect_out."""
+    estilo = Style(
+        id="temp",
+        font_name="Impact",
+        font_size=84,
+        primary_color="#FFE000",
+        outline_color="#112233",
+        outline_width=8.0,
+        shadow_offset=4.0,
+        bold=True,
+        uppercase=True,
+        alignment=1,
+        margin_v=200,
+    )
+    eff_in = EffectRef(name="pop", duration_ms=1000)
+    eff_out = EffectRef(name="fade", duration_ms=750)
+
+    saved = save_preset("Mi Estilo Pro", estilo, eff_in, eff_out, presets_dir=tmp_path)
+    assert saved.exists()
+    assert "mi_estilo_pro" in list_presets(presets_dir=tmp_path)
+
+    loaded_style, loaded_in, loaded_out = load_preset_bundle("mi_estilo_pro", presets_dir=tmp_path)
+    assert loaded_style.font_name == "Impact"
+    assert loaded_style.primary_color == "#FFE000"
+    assert loaded_style.margin_v == 200
+    assert loaded_in == eff_in
+    assert loaded_out == eff_out
+
+    delete_preset("mi_estilo_pro", presets_dir=tmp_path)
+    assert "mi_estilo_pro" not in list_presets(presets_dir=tmp_path)

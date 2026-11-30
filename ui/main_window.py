@@ -352,32 +352,6 @@ class MainWindow(QMainWindow):
         self.combo_model.addItems(["small", "medium", "large-v3", "tiny"])
         self.combo_model.setToolTip("Modelo Whisper (tiny es más rápido; small/medium más precisos)")
 
-        self.combo_mode = QComboBox()
-        self.combo_mode.addItems(["clasico", "tiktok", "personalizado"])
-        self.combo_mode.setToolTip("Preset rápido de largo o personalizado")
-
-        self.spin_max_chars = QSpinBox()
-        self.spin_max_chars.setRange(5, 84)
-        self.spin_max_chars.setValue(42)
-        self.spin_max_chars.setSuffix(" letras")
-        self.spin_max_chars.setToolTip("Máximo de caracteres por línea en cada subtítulo")
-
-        self.spin_max_lines = QSpinBox()
-        self.spin_max_lines.setRange(1, 2)
-        self.spin_max_lines.setValue(2)
-        self.spin_max_lines.setSuffix(" lín.")
-        self.spin_max_lines.setToolTip("Máximo de líneas por subtítulo (1 o 2)")
-
-        self.spin_max_words = QSpinBox()
-        self.spin_max_words.setRange(0, 20)
-        self.spin_max_words.setValue(0)
-        self.spin_max_words.setSpecialValueText("Auto")
-        self.spin_max_words.setSuffix(" pal.")
-        self.spin_max_words.setToolTip("Máximo de palabras por pantalla (Auto = según largo de letras)")
-
-        self.btn_resegment = QPushButton("↻ Aplicar largo")
-        self.btn_resegment.setToolTip("Re-divide los subtítulos existentes con el largo elegido sin volver a transcribir")
-
         self.btn_transcribe = QPushButton("✨ Transcribir")
         self.btn_transcribe.setObjectName("primaryButton")
         self.btn_cancel = QPushButton("Cancelar")
@@ -390,13 +364,6 @@ class MainWindow(QMainWindow):
         top_bar.addWidget(self.lbl_media, stretch=1)
         top_bar.addWidget(QLabel("Modelo:"))
         top_bar.addWidget(self.combo_model)
-        top_bar.addWidget(QLabel("Modo:"))
-        top_bar.addWidget(self.combo_mode)
-        top_bar.addWidget(QLabel("Largo:"))
-        top_bar.addWidget(self.spin_max_chars)
-        top_bar.addWidget(self.spin_max_lines)
-        top_bar.addWidget(self.spin_max_words)
-        top_bar.addWidget(self.btn_resegment)
         top_bar.addWidget(self.btn_transcribe)
         top_bar.addWidget(self.btn_cancel)
         self.root_layout.addLayout(top_bar)
@@ -414,24 +381,60 @@ class MainWindow(QMainWindow):
         self.preview_widget = PreviewWidget(self)
         left_layout.addWidget(self.preview_widget, stretch=3)
 
-        # Editor en vivo del subtítulo seleccionado
-        editor_group = QGroupBox("Editar subtítulo seleccionado (en vivo sobre el video)")
+        # Editor en vivo + Gestión de subtítulos (letras, palabras, líneas)
+        editor_group = QGroupBox("Gestión y Edición de Subtítulos (en vivo sobre el video)")
         editor_layout = QVBoxLayout(editor_group)
         editor_layout.setSpacing(6)
+
+        seg_bar = QHBoxLayout()
+        seg_bar.setSpacing(8)
+
+        self.spin_max_chars = QSpinBox()
+        self.spin_max_chars.setRange(5, 84)
+        self.spin_max_chars.setValue(24)
+        self.spin_max_chars.setSuffix(" letras")
+        self.spin_max_chars.setToolTip("Máximo de caracteres por línea en cada subtítulo")
+
+        self.spin_max_lines = QSpinBox()
+        self.spin_max_lines.setRange(1, 2)
+        self.spin_max_lines.setValue(1)
+        self.spin_max_lines.setSuffix(" lín.")
+        self.spin_max_lines.setToolTip("Cantidad máxima de líneas por subtítulo (1 o 2)")
+
+        self.spin_max_words = QSpinBox()
+        self.spin_max_words.setRange(0, 20)
+        self.spin_max_words.setValue(0)
+        self.spin_max_words.setSpecialValueText("Auto")
+        self.spin_max_words.setSuffix(" pal.")
+        self.spin_max_words.setToolTip("Máximo de palabras por subtítulo (Auto = según límite de letras)")
+
+        self.btn_resegment = QPushButton("↻ Re-agrupar")
+        self.btn_resegment.setToolTip("Re-agrupa los subtítulos según letras, líneas y palabras sin volver a transcribir")
+
+        seg_bar.addWidget(QLabel("Máx. letras/línea:"))
+        seg_bar.addWidget(self.spin_max_chars)
+        seg_bar.addWidget(QLabel("Líneas:"))
+        seg_bar.addWidget(self.spin_max_lines)
+        seg_bar.addWidget(QLabel("Máx. palabras:"))
+        seg_bar.addWidget(self.spin_max_words)
+        seg_bar.addWidget(self.btn_resegment)
+        seg_bar.addStretch(1)
+        editor_layout.addLayout(seg_bar)
+
         self.live_text_edit = QPlainTextEdit()
         self.live_text_edit.setPlaceholderText("Selecciona un subtítulo abajo o transcribe un video para editar su texto aquí...")
-        self.live_text_edit.setMaximumHeight(74)
+        self.live_text_edit.setMaximumHeight(68)
         editor_layout.addWidget(self.live_text_edit)
 
         editor_actions = QHBoxLayout()
         self.btn_add_segment = QPushButton("+ Nuevo subtítulo")
         self.btn_delete_segment = QPushButton("Eliminar seleccionado")
-        lbl_hint = QLabel("Atajo: Ctrl+Espacio para Reproducir/Pausar")
-        lbl_hint.setStyleSheet("color: #7E8799; font-size: 12px;")
+        self.lbl_sub_metrics = QLabel("Bloques: 0  |  Letras: 0 · Palabras: 0 · Líneas: 0")
+        self.lbl_sub_metrics.setStyleSheet("color: #9BA4B5; font-size: 12px;")
         editor_actions.addWidget(self.btn_add_segment)
         editor_actions.addWidget(self.btn_delete_segment)
         editor_actions.addStretch(1)
-        editor_actions.addWidget(lbl_hint)
+        editor_actions.addWidget(self.lbl_sub_metrics)
         editor_layout.addLayout(editor_actions)
         left_layout.addWidget(editor_group)
 
@@ -524,7 +527,6 @@ class MainWindow(QMainWindow):
         self.btn_save_project.clicked.connect(self._on_save_project_dialog)
         self.btn_transcribe.clicked.connect(self.start_transcription)
         self.btn_cancel.clicked.connect(self.cancel_transcription)
-        self.combo_mode.currentTextChanged.connect(self._on_mode_preset_changed)
         self.spin_max_chars.valueChanged.connect(self._on_segmentation_control_changed)
         self.spin_max_lines.valueChanged.connect(self._on_segmentation_control_changed)
         self.spin_max_words.valueChanged.connect(self._on_segmentation_control_changed)
@@ -738,41 +740,31 @@ class MainWindow(QMainWindow):
         self.preview_widget.set_project(self.project)
         if segments:
             self.subtitle_list.selectRow(0)
+        self._update_subtitle_metrics()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         self.lbl_status.setText(f"Transcripción completada ({len(segments)} subtítulos)")
         self.btn_transcribe.setEnabled(True)
         self.btn_cancel.setEnabled(False)
 
-    def _on_mode_preset_changed(self, mode: str) -> None:
-        """Aplica valores sugeridos de largo al elegir Clásico o TikTok."""
-        if self._syncing_segmentation_ui:
-            return
-        self._syncing_segmentation_ui = True
-        try:
-            if mode == "tiktok":
-                self.spin_max_chars.setValue(18)
-                self.spin_max_lines.setValue(1)
-                self.spin_max_words.setValue(3)
-            elif mode == "clasico":
-                self.spin_max_chars.setValue(42)
-                self.spin_max_lines.setValue(2)
-                self.spin_max_words.setValue(0)
-        finally:
-            self._syncing_segmentation_ui = False
-        if self._raw_segments or self.project.segments:
-            self.apply_segmentation()
-
     def _on_segmentation_control_changed(self, *_args) -> None:
         if self._syncing_segmentation_ui:
             return
-        self._syncing_segmentation_ui = True
-        try:
-            self.combo_mode.setCurrentText("personalizado")
-        finally:
-            self._syncing_segmentation_ui = False
         if self._raw_segments or self.project.segments:
             self._resegment_timer.start()
+
+    def _update_subtitle_metrics(self, text: str | None = None) -> None:
+        """Actualiza el contador en vivo de bloques, letras, palabras y líneas."""
+        total = len(self.project.segments)
+        if text is None:
+            row = self.subtitle_list.currentRow()
+            text = self.project.segments[row].text if 0 <= row < total else ""
+        lineas = [ln for ln in text.splitlines() if ln.strip()]
+        chars = len(text.replace("\n", ""))
+        words = len(text.split())
+        self.lbl_sub_metrics.setText(
+            f"Bloques: {total}  |  Letras: {chars} · Palabras: {words} · Líneas: {len(lineas)}"
+        )
 
     def apply_segmentation(self) -> None:
         """Re-segmenta los subtítulos con el máximo de letras, líneas y palabras elegido."""
@@ -797,6 +789,7 @@ class MainWindow(QMainWindow):
         self.preview_widget.set_project(self.project)
         if segmented:
             self.subtitle_list.selectRow(0)
+        self._update_subtitle_metrics()
         self.lbl_status.setText(
             f"Subtítulos ajustados a máx. {self.spin_max_chars.value()} letras ({len(segmented)} bloques)"
         )
@@ -836,6 +829,7 @@ class MainWindow(QMainWindow):
         self._syncing_editor = True
         self.live_text_edit.setPlainText(seg.text)
         self._syncing_editor = False
+        self._update_subtitle_metrics(seg.text)
 
         if not self._syncing_playback:
             self.preview_widget.seek_to_ms(seg.start_ms)
@@ -849,6 +843,7 @@ class MainWindow(QMainWindow):
         nuevo_texto = self.live_text_edit.toPlainText()
         self.project.segments[row].text = nuevo_texto
         self.subtitle_list.update_row_text(row, nuevo_texto)
+        self._update_subtitle_metrics(nuevo_texto)
         self.preview_widget.refresh_overlay()
 
     def _on_playback_position_changed(self, position_ms: int) -> None:
@@ -893,6 +888,7 @@ class MainWindow(QMainWindow):
         self._segment_starts = [seg.start_ms for seg in self.project.segments]
         self.subtitle_list.set_segments(self.project.segments)
         self.subtitle_list.selectRow(len(self.project.segments) - 1)
+        self._update_subtitle_metrics()
         self.preview_widget.set_project(self.project)
 
     def _on_delete_segment(self) -> None:
@@ -911,6 +907,7 @@ class MainWindow(QMainWindow):
             self._syncing_editor = True
             self.live_text_edit.clear()
             self._syncing_editor = False
+        self._update_subtitle_metrics()
 
     def _on_style_changed(self, style: Style) -> None:
         self.project.styles[style.id] = style

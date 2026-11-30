@@ -50,9 +50,10 @@ def test_main_window_abre_y_guarda_carga_proyecto(tmp_path: Path) -> None:
 
 
 def test_main_window_resegmenta_por_largo_de_letras() -> None:
-    """Cambiar el máximo de letras y líneas re-segmenta al instante los subtítulos."""
+    """Cambiar el máximo de letras y líneas re-segmenta al instante y actualiza métricas."""
     _get_app()
     win = MainWindow()
+    assert not hasattr(win, "combo_mode")
     win._raw_segments = [
         Segment(
             id=1,
@@ -70,6 +71,11 @@ def test_main_window_resegmenta_por_largo_de_letras() -> None:
     for seg in win.project.segments:
         assert "\n" not in seg.text
         assert len(seg.text) <= 15
+
+    assert "Bloques:" in win.lbl_sub_metrics.text()
+    assert "Letras:" in win.lbl_sub_metrics.text()
+    assert "Palabras:" in win.lbl_sub_metrics.text()
+    assert "Líneas:" in win.lbl_sub_metrics.text()
 
     win.close()
 

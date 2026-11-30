@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -12,7 +14,9 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSlider,
     QSpinBox,
@@ -22,7 +26,12 @@ from PySide6.QtWidgets import (
 
 from core.models import EffectRef, Style
 from effects.registry import get_effect_registry
-from styles.style_engine import list_presets, load_preset
+from styles.style_engine import (
+    delete_preset,
+    list_presets,
+    load_preset_bundle,
+    save_preset,
+)
 
 
 class StylePanel(QWidget):
@@ -50,13 +59,20 @@ class StylePanel(QWidget):
         form = QFormLayout(style_group)
 
         self.combo_preset = QComboBox()
-        presets = list_presets()
-        self.combo_preset.addItems(presets or ["tiktok", "clasico"])
-        self.btn_apply_preset = QPushButton("Aplicar Preset")
+        self.btn_apply_preset = QPushButton("Aplicar")
+        self.btn_apply_preset.setToolTip("Aplica el estilo y los efectos guardados en este preset")
+        self.btn_save_preset = QPushButton("💾 Guardar")
+        self.btn_save_preset.setToolTip("Guarda el estilo actual junto con sus efectos como un nuevo preset")
+        self.btn_delete_preset = QPushButton("🗑")
+        self.btn_delete_preset.setFixedWidth(34)
+        self.btn_delete_preset.setToolTip("Elimina el preset seleccionado")
         preset_row = QHBoxLayout()
         preset_row.addWidget(self.combo_preset, stretch=1)
         preset_row.addWidget(self.btn_apply_preset)
+        preset_row.addWidget(self.btn_save_preset)
+        preset_row.addWidget(self.btn_delete_preset)
         form.addRow("Preset:", preset_row)
+        self.refresh_presets()
 
         self.font_combo = QFontComboBox()
         form.addRow("Fuente:", self.font_combo)
@@ -147,6 +163,8 @@ class StylePanel(QWidget):
 
         # Conexiones
         self.btn_apply_preset.clicked.connect(self._on_apply_preset)
+        self.btn_save_preset.clicked.connect(self._on_save_preset_dialog)
+        self.btn_delete_preset.clicked.connect(self._on_delete_preset)
         self.font_combo.currentFontChanged.connect(self._on_style_control_changed)
         self.spin_font_size.valueChanged.connect(self._on_style_control_changed)
         self.chk_bold.toggled.connect(self._on_style_control_changed)
@@ -228,12 +246,69 @@ class StylePanel(QWidget):
             self._set_color_button(button, hex_val)
             self.style_changed.emit(self.current_style())
 
+    def refresh_presets(self, select_name: str | None = None, presets_dir: Path | None = None) -> None:
+        """Recarga la lista de presets disponibles desde disco."""
+        presets = list_presets(presets_dir=presets_dir)
+        self.combo_preset.clear()
+        self.combo_preset.addItems(presets or ["tiktok", "clasico"])
+        if select_name and select_name in presets:
+            self.combo_preset.setCurrentText(select_name)
+
+    def save_current_preset(self, name: str, presets_dir: Path | None = None) -> Path:
+        """Guarda el estilo y los efectos actuales como preset JSON y actualiza la lista."""
+        eff_in, eff_out = self.current_effects()
+        saved = save_preset(
+            name=name,
+            style=self.current_style(),
+            effect_in=eff_in,
+            effect_out=eff_out,
+            presets_dir=presets_dir,
+        )
+        self.refresh_presets(select_name=saved.stem, presets_dir=presets_dir)
+        return saved
+
+    def apply_preset_by_name(self, preset_name: str, presets_dir: Path | None = None) -> None:
+        """Carga y aplica un preset completo (estilo + efectos de entrada/salida)."""
+        loaded_style, loaded_in, loaded_out = load_preset_bundle(preset_name, presets_dir=presets_dir)
+        loaded_style.id = self._style.id
+        self.set_style(loaded_style)
+        self.set_effects(loaded_in, loaded_out)
+        self.style_changed.emit(self.current_style())
+        eff_in, eff_out = self.current_effects()
+        self.effects_changed.emit(eff_in, eff_out)
+
     def _on_apply_preset(self) -> None:
         preset_name = self.combo_preset.currentText()
-        loaded = load_preset(preset_name)
-        loaded.id = self._style.id
-        self.set_style(loaded)
-        self.style_changed.emit(self.current_style())
+        if preset_name:
+            self.apply_preset_by_name(preset_name)
+
+    def _on_save_preset_dialog(self) -> None:
+        name, ok = QInputDialog.getText(
+            self,
+            "Guardar Preset",
+            "Nombre del preset (guarda fuente, colores, posición y efectos):",
+        )
+        if not ok or not name.strip():
+            return
+        try:
+            saved = self.save_current_preset(name)
+            QMessageBox.information(
+                self,
+                "Preset guardado",
+                f"Se guardó el preset '{saved.stem}' con su estilo y efectos.",
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "Nombre inválido", str(exc))
+
+    def _on_delete_preset(self) -> None:
+        preset_name = self.combo_preset.currentText()
+        if not preset_name:
+            return
+        try:
+            delete_preset(preset_name)
+            self.refresh_presets()
+        except Exception as exc:
+            QMessageBox.warning(self, "Error", str(exc))
 
     def _on_style_control_changed(self, *_args) -> None:
         if self._updating:

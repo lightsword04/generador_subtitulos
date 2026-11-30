@@ -78,3 +78,32 @@ def test_main_window_sincroniza_style_panel() -> None:
     assert win.project.segments[0].effect_in.name == "slide"
 
     win.close()
+
+
+def test_style_panel_guarda_y_aplica_preset_con_efectos(tmp_path) -> None:
+    """Guardar un preset desde StylePanel conserva estilo y efectos al volver a aplicarlo."""
+    _get_app()
+    panel = StylePanel()
+    panel.spin_font_size.setValue(90)
+    panel.chk_uppercase.setChecked(False)
+    panel.combo_effect_in.setCurrentText("typewriter")
+    panel.spin_dur_in.setValue(1200)
+    panel.combo_effect_out.setCurrentText("fade")
+    panel.spin_dur_out.setValue(800)
+
+    saved = panel.save_current_preset("Mi Preset Test", presets_dir=tmp_path)
+    assert saved.exists()
+
+    # Cambiar valores y luego restaurar desde el preset guardado
+    panel.spin_font_size.setValue(40)
+    panel.combo_effect_in.setCurrentText("none")
+    panel.combo_effect_out.setCurrentText("none")
+
+    panel.apply_preset_by_name("mi_preset_test", presets_dir=tmp_path)
+    assert panel.current_style().font_size == 90
+    assert panel.current_style().uppercase is False
+    eff_in, eff_out = panel.current_effects()
+    assert eff_in.name == "typewriter"
+    assert eff_in.duration_ms == 1200
+    assert eff_out.name == "fade"
+    assert eff_out.duration_ms == 800

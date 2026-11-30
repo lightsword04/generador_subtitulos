@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pysubs2
 
 from core.errors import ArchivoNoEncontradoError
-from core.models import Style
+from core.models import EffectRef, Style
 
 
 def _presets_dir() -> Path:
@@ -48,21 +49,80 @@ def hex_to_pysubs2_color(hex_color: str, alpha: int = 0) -> pysubs2.Color:
     return pysubs2.Color(r=r, g=g, b=b, a=a)
 
 
-def list_presets() -> list[str]:
+_PRESET_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+def _sanitize_preset_name(name: str) -> str:
+    """Convierte un nombre libre en un identificador seguro de archivo de preset."""
+    slug = _PRESET_SAFE_RE.sub("_", name.strip()).strip("_").lower()
+    if not slug:
+        raise ValueError("El nombre del preset no puede estar vacío.")
+    return slug
+
+
+def list_presets(presets_dir: Path | None = None) -> list[str]:
     """Lista los nombres de presets disponibles en styles/presets/."""
-    presets_path = _presets_dir()
+    presets_path = presets_dir or _presets_dir()
     if not presets_path.exists():
         return []
     return sorted(p.stem for p in presets_path.glob("*.json"))
 
 
-def load_preset(name: str) -> Style:
-    """Carga un preset de estilo desde styles/presets/<name>.json."""
-    preset_file = _presets_dir() / f"{name}.json"
+def load_preset_bundle(
+    name: str,
+    presets_dir: Path | None = None,
+) -> tuple[Style, EffectRef, EffectRef]:
+    """Carga un preset completo (Style + effect_in + effect_out) desde JSON."""
+    base_dir = presets_dir or _presets_dir()
+    preset_file = base_dir / f"{name}.json"
     if not preset_file.exists():
         raise ArchivoNoEncontradoError(f"No se encontró el preset de estilo: {name}")
     data = json.loads(preset_file.read_text(encoding="utf-8"))
-    return Style.model_validate(data)
+    style = Style.model_validate(data)
+    raw_in = data.get("effect_in")
+    raw_out = data.get("effect_out")
+    effect_in = EffectRef.model_validate(raw_in) if isinstance(raw_in, dict) else EffectRef(name="none", duration_ms=1000)
+    effect_out = EffectRef.model_validate(raw_out) if isinstance(raw_out, dict) else EffectRef(name="none", duration_ms=1000)
+    return style, effect_in, effect_out
+
+
+def load_preset(name: str, presets_dir: Path | None = None) -> Style:
+    """Carga un preset de estilo desde styles/presets/<name>.json."""
+    style, _eff_in, _eff_out = load_preset_bundle(name, presets_dir=presets_dir)
+    return style
+
+
+def save_preset(
+    name: str,
+    style: Style,
+    effect_in: EffectRef | None = None,
+    effect_out: EffectRef | None = None,
+    presets_dir: Path | None = None,
+) -> Path:
+    """Guarda un preset completo (estilo + efectos de entrada/salida) en JSON."""
+    slug = _sanitize_preset_name(name)
+    base_dir = presets_dir or _presets_dir()
+    base_dir.mkdir(parents=True, exist_ok=True)
+    target_file = base_dir / f"{slug}.json"
+
+    style_copy = style.model_copy(update={"id": slug})
+    eff_in = effect_in.model_copy(deep=True) if effect_in is not None else EffectRef(name="none", duration_ms=1000)
+    eff_out = effect_out.model_copy(deep=True) if effect_out is not None else EffectRef(name="none", duration_ms=1000)
+
+    payload = style_copy.model_dump(mode="json")
+    payload["effect_in"] = eff_in.model_dump(mode="json")
+    payload["effect_out"] = eff_out.model_dump(mode="json")
+    target_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return target_file
+
+
+def delete_preset(name: str, presets_dir: Path | None = None) -> None:
+    """Elimina un preset JSON existente."""
+    base_dir = presets_dir or _presets_dir()
+    preset_file = base_dir / f"{name}.json"
+    if not preset_file.exists():
+        raise ArchivoNoEncontradoError(f"No se encontró el preset a eliminar: {name}")
+    preset_file.unlink()
 
 
 def style_to_ssa_style(style: Style) -> pysubs2.SSAStyle:
