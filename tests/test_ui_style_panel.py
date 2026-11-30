@@ -22,6 +22,9 @@ def test_style_panel_actualiza_estilo_y_efectos() -> None:
     """Cambiar controles en StylePanel actualiza Style y EffectRef independientes."""
     _get_app()
     panel = StylePanel()
+    assert panel.spin_dur_in.value() == 1000
+    assert panel.spin_dur_out.value() == 1000
+    assert panel.apply_to_all_effects() is True
     recibidos_style: list[Style] = []
     recibidos_fx: list[tuple[EffectRef, EffectRef]] = []
     panel.style_changed.connect(recibidos_style.append)
@@ -47,19 +50,31 @@ def test_style_panel_actualiza_estilo_y_efectos() -> None:
 
 
 def test_main_window_sincroniza_style_panel() -> None:
-    """MainWindow integra StylePanel y sincroniza el estilo y efectos del segmento."""
+    """MainWindow integra StylePanel y aplica efectos a todos o solo al seleccionado."""
     _get_app()
     win = MainWindow()
-    win.project.segments = [Segment(id=1, start_ms=0, end_ms=1500, text="Test")]
+    win.project.segments = [
+        Segment(id=1, start_ms=0, end_ms=1500, text="Test 1"),
+        Segment(id=2, start_ms=1500, end_ms=3000, text="Test 2"),
+    ]
     win.subtitle_list.set_segments(win.project.segments)
     win.subtitle_list.selectRow(0)
 
     win.style_panel.spin_font_size.setValue(64)
     assert win.project.styles["default"].font_size == 64
 
+    # Con aplicar a todos activado (default), ambos segmentos reciben el efecto
     win.style_panel.combo_effect_in.setCurrentText("slide")
     win.style_panel.combo_effect_out.setCurrentText("fade")
     assert win.project.segments[0].effect_in.name == "slide"
-    assert win.project.segments[0].effect_out.name == "fade"
+    assert win.project.segments[1].effect_in.name == "slide"
+    assert win.project.segments[1].effect_out.name == "fade"
+
+    # Si se desmarca aplicar a todos, solo cambia el seleccionado
+    win.style_panel.chk_apply_all_effects.setChecked(False)
+    win.subtitle_list.selectRow(1)
+    win.style_panel.combo_effect_in.setCurrentText("pop")
+    assert win.project.segments[1].effect_in.name == "pop"
+    assert win.project.segments[0].effect_in.name == "slide"
 
     win.close()

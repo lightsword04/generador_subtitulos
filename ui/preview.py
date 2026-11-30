@@ -152,6 +152,8 @@ class SubtitleOverlayItem(QGraphicsItem):
         self._text: str = ""
         self._style: Style = Style(id="default")
         self._ref_height: int = 1080
+        self._segment: Segment | None = None
+        self._current_ms: int = 0
         self._margin_mode: str = "auto"
         self._on_position_changed = on_position_changed
         self._dragging = False
@@ -170,12 +172,67 @@ class SubtitleOverlayItem(QGraphicsItem):
         self._rect = QRectF(rect)
         self.update()
 
-    def set_subtitle(self, text: str, style: Style, ref_height: int = 1080) -> None:
-        """Actualiza el texto y estilo del subtítulo mostrado encima del video."""
+    def set_subtitle(
+        self,
+        text: str,
+        style: Style,
+        ref_height: int = 1080,
+        segment: Segment | None = None,
+        current_ms: int = 0,
+    ) -> None:
+        """Actualiza el texto, estilo y estado temporal del subtítulo mostrado sobre el video."""
         self._text = text
         self._style = style.model_copy(deep=True)
         self._ref_height = max(1, ref_height)
+        self._segment = segment
+        self._current_ms = current_ms
         self.update()
+
+    def compute_animation_state(self) -> tuple[float, float, float, float]:
+        """Calcula (opacidad, escala, desplazamiento_y_ref, ratio_typewriter) para el instante actual."""
+        seg = self._segment
+        if seg is None:
+            return 1.0, 1.0, 0.0, 1.0
+
+        elapsed = max(0, self._current_ms - seg.start_ms)
+        remaining = max(0, seg.end_ms - self._current_ms)
+        opacity = 1.0
+        scale_fx = 1.0
+        offset_y_ref = 0.0
+        reveal_ratio = 1.0
+
+        # Efecto de entrada
+        fx_in = seg.effect_in.name
+        dur_in = max(1, seg.effect_in.duration_ms)
+        if fx_in != "none" and elapsed < dur_in:
+            t_in = max(0.0, min(1.0, elapsed / float(dur_in)))
+            if fx_in == "fade":
+                opacity *= max(0.15, t_in) if elapsed == 0 else t_in
+            elif fx_in == "pop":
+                if t_in < 0.5:
+                    scale_fx *= 0.8 + (0.35 * (t_in / 0.5))
+                else:
+                    scale_fx *= 1.15 - (0.15 * ((t_in - 0.5) / 0.5))
+            elif fx_in == "slide":
+                offset_y_ref += float(seg.effect_in.params.get("offset_y", 60)) * (1.0 - t_in)
+            elif fx_in == "typewriter":
+                reveal_ratio = max(0.1, t_in)
+
+        # Efecto de salida
+        fx_out = seg.effect_out.name
+        dur_out = max(1, seg.effect_out.duration_ms)
+        if fx_out != "none" and remaining < dur_out:
+            t_out = max(0.0, min(1.0, remaining / float(dur_out)))
+            if fx_out == "fade":
+                opacity *= t_out
+            elif fx_out == "pop":
+                scale_fx *= 0.8 + 0.2 * t_out
+            elif fx_out == "slide":
+                offset_y_ref += float(seg.effect_out.params.get("offset_y", 60)) * (1.0 - t_out)
+            elif fx_out == "typewriter":
+                reveal_ratio = min(reveal_ratio, max(0.1, t_out))
+
+        return opacity, scale_fx, offset_y_ref, reveal_ratio
 
     def current_text(self) -> str:
         """Devuelve el texto actualmente visible en el overlay."""
@@ -188,14 +245,20 @@ class SubtitleOverlayItem(QGraphicsItem):
         return self._rect
 
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
-        """Renderiza texto multilínea con sombra, contorno y relleno sobre el video."""
+        """Renderiza texto multilínea con sombra, contorno y efectos animados en vivo."""
         texto = self.current_text()
         if not texto:
             return
 
+        opacity, scale_fx, offset_y_ref, reveal_ratio = self.compute_animation_state()
+        if reveal_ratio < 1.0:
+            chars = max(1, int(round(len(texto) * reveal_ratio)))
+            texto = texto[:chars]
+
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setOpacity(max(0.0, min(1.0, opacity)))
 
         scale = self._rect.height() / float(self._ref_height)
         font_px = max(12, int(round(self._style.font_size * scale)))
@@ -212,21 +275,35 @@ class SubtitleOverlayItem(QGraphicsItem):
         safe = compute_safe_rect(self._rect, mode=self._margin_mode)
         line_height = metrics.lineSpacing()
         total_height = line_height * len(lineas)
-        scale = self._rect.height() / float(self._ref_height)
         margin_v_scene = self._style.margin_v * scale
 
         # Limitar posición vertical estrictamente dentro del recuadro blanco seguro
         min_top = safe.top()
         max_top = max(min_top, safe.bottom() - total_height)
         desired_top = self._rect.bottom() - margin_v_scene - total_height
-        clamped_top = max(min_top, min(max_top, desired_top))
+        clamped_top = max(min_top, min(max_top, desired_top)) + (offset_y_ref * scale)
         base_y = clamped_top + metrics.ascent()
+
+        if abs(scale_fx - 1.0) > 1e-3:
+            anchor_x = safe.center().x()
+            anchor_y = clamped_top + total_height / 2.0
+            painter.translate(anchor_x, anchor_y)
+            painter.scale(scale_fx, scale_fx)
+            painter.translate(-anchor_x, -anchor_y)
 
         alignment = self._style.alignment
         outline_px = max(0.0, self._style.outline_width * scale * 1.4)
         shadow_px = max(0.0, self._style.shadow_offset * scale)
 
         primary_color = QColor(self._style.primary_color)
+        if (
+            self._segment is not None
+            and self._segment.effect_in.name == "karaoke"
+            and self._style.highlight_color
+        ):
+            dur_seg = max(1, self._segment.end_ms - self._segment.start_ms)
+            if self._current_ms >= self._segment.start_ms + dur_seg * 0.35:
+                primary_color = QColor(self._style.highlight_color)
         outline_color = QColor(self._style.outline_color)
         shadow_color = QColor(self._style.shadow_color)
         shadow_color.setAlpha(180)
@@ -575,7 +652,13 @@ class PreviewWidget(QWidget):
             return
 
         style = self._project.styles.get(seg.style_id) or self._project.styles.get("default") or Style(id="default")
-        self.overlay_item.set_subtitle(seg.text, style, ref_height=self._project.height)
+        self.overlay_item.set_subtitle(
+            seg.text,
+            style,
+            ref_height=self._project.height,
+            segment=seg,
+            current_ms=self._current_ms,
+        )
 
     def _find_segment_at(self, ms: int) -> Segment | None:
         if self._project is None or not self._project.segments:

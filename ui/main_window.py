@@ -725,6 +725,11 @@ class MainWindow(QMainWindow):
         detected_lang: str | None,
     ) -> None:
         self._raw_segments = [seg.model_copy(deep=True) for seg in raw_segments]
+        if self.style_panel.apply_to_all_effects():
+            eff_in, eff_out = self.style_panel.current_effects()
+            for seg in segments:
+                seg.effect_in = eff_in.model_copy(deep=True)
+                seg.effect_out = eff_out.model_copy(deep=True)
         self.project.segments = segments
         self._segment_starts = [seg.start_ms for seg in segments]
         if detected_lang:
@@ -781,6 +786,11 @@ class MainWindow(QMainWindow):
             max_lines=self.spin_max_lines.value(),
             max_words=max_words_val if max_words_val > 0 else None,
         )
+        if self.style_panel.apply_to_all_effects():
+            eff_in, eff_out = self.style_panel.current_effects()
+            for seg in segmented:
+                seg.effect_in = eff_in.model_copy(deep=True)
+                seg.effect_out = eff_out.model_copy(deep=True)
         self.project.segments = segmented
         self._segment_starts = [seg.start_ms for seg in segmented]
         self.subtitle_list.set_segments(segmented)
@@ -820,7 +830,8 @@ class MainWindow(QMainWindow):
         if not (0 <= row < len(self.project.segments)):
             return
         seg = self.project.segments[row]
-        self.style_panel.set_effects(seg.effect_in, seg.effect_out)
+        if seg.effect_in.name != "none" or seg.effect_out.name != "none":
+            self.style_panel.set_effects(seg.effect_in, seg.effect_out)
 
         self._syncing_editor = True
         self.live_text_edit.setPlainText(seg.text)
@@ -906,11 +917,24 @@ class MainWindow(QMainWindow):
         self.preview_widget.refresh_overlay()
 
     def _on_effects_changed(self, effect_in: EffectRef, effect_out: EffectRef) -> None:
-        row = self.subtitle_list.currentRow()
-        if 0 <= row < len(self.project.segments):
-            self.project.segments[row].effect_in = effect_in
-            self.project.segments[row].effect_out = effect_out
-            self.preview_widget.refresh_overlay()
+        if self.style_panel.apply_to_all_effects():
+            for seg in self.project.segments:
+                seg.effect_in = effect_in.model_copy(deep=True)
+                seg.effect_out = effect_out.model_copy(deep=True)
+            self.lbl_status.setText(
+                f"Efectos aplicados a {len(self.project.segments)} subtítulos "
+                f"({effect_in.name} {effect_in.duration_ms} ms / {effect_out.name} {effect_out.duration_ms} ms)"
+            )
+        else:
+            row = self.subtitle_list.currentRow()
+            if 0 <= row < len(self.project.segments):
+                self.project.segments[row].effect_in = effect_in
+                self.project.segments[row].effect_out = effect_out
+                self.lbl_status.setText(
+                    f"Efecto aplicado al subtítulo #{row + 1} "
+                    f"({effect_in.name} {effect_in.duration_ms} ms / {effect_out.name} {effect_out.duration_ms} ms)"
+                )
+        self.preview_widget.refresh_overlay()
 
     def _on_load_media_dialog(self) -> None:
         ruta, _ = QFileDialog.getOpenFileName(

@@ -34,8 +34,8 @@ class StylePanel(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._style = Style(id="default")
-        self._effect_in = EffectRef(name="none", duration_ms=200)
-        self._effect_out = EffectRef(name="none", duration_ms=200)
+        self._effect_in = EffectRef(name="none", duration_ms=1000)
+        self._effect_out = EffectRef(name="none", duration_ms=1000)
         self._updating = False
 
         self._setup_ui()
@@ -138,6 +138,10 @@ class StylePanel(QWidget):
         out_row.addWidget(self.spin_dur_out)
         fx_form.addRow("Salida:", out_row)
 
+        self.chk_apply_all_effects = QCheckBox("Aplicar a todos los subtítulos")
+        self.chk_apply_all_effects.setChecked(True)
+        fx_form.addRow("", self.chk_apply_all_effects)
+
         layout.addWidget(fx_group)
         layout.addStretch(1)
 
@@ -168,6 +172,10 @@ class StylePanel(QWidget):
     def current_effects(self) -> tuple[EffectRef, EffectRef]:
         """Devuelve una copia de los efectos de entrada y salida."""
         return self._effect_in.model_copy(deep=True), self._effect_out.model_copy(deep=True)
+
+    def apply_to_all_effects(self) -> bool:
+        """Indica si los efectos seleccionados deben aplicarse a todos los subtítulos."""
+        return self.chk_apply_all_effects.isChecked()
 
     def set_style(self, style: Style) -> None:
         """Actualiza los controles visuales con los valores de Style."""

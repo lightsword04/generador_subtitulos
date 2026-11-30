@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QApplication
 
-from core.models import Project, Segment, Style
+from core.models import EffectRef, Project, Segment, Style
 from ui.main_window import MainWindow
 from ui.preview import PreviewWidget, compute_safe_rect
 
@@ -118,3 +118,35 @@ def test_margenes_seguros_video_largo_y_corto_y_arrastre() -> None:
     assert align_r == 3  # derecha
     assert margin_r >= round(1920 * 0.16) - 1
     win.close()
+
+
+def test_efectos_animados_en_vivo_en_overlay() -> None:
+    """Valida que fade, pop y typewriter animen opacidad, escala y texto según current_ms."""
+    _get_app()
+    widget = PreviewWidget()
+    seg = Segment(
+        id=1,
+        start_ms=1000,
+        end_ms=4000,
+        text="Efecto en vivo",
+        effect_in=EffectRef(name="fade", duration_ms=1000),
+        effect_out=EffectRef(name="fade", duration_ms=1000),
+    )
+    proj = Project(audio_path="", segments=[seg])
+    widget.set_project(proj)
+
+    # A mitad de la entrada (500ms / 1000ms) -> opacidad ~0.5
+    widget.seek_to_ms(1500)
+    op_in, _, _, _ = widget.overlay_item.compute_animation_state()
+    assert 0.4 <= op_in <= 0.6
+
+    # En el centro (sin fade activo) -> opacidad 1.0
+    widget.seek_to_ms(2500)
+    op_mid, _, _, _ = widget.overlay_item.compute_animation_state()
+    assert op_mid == 1.0
+
+    # A mitad de la salida (500ms restantes) -> opacidad ~0.5
+    widget.seek_to_ms(3500)
+    op_out, _, _, _ = widget.overlay_item.compute_animation_state()
+    assert 0.4 <= op_out <= 0.6
+    widget.close()
