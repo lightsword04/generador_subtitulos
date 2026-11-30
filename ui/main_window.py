@@ -41,6 +41,7 @@ class TranscriptionWorker(QThread):
     """Hilo en segundo plano para transcribir audio sin bloquear la interfaz."""
 
     progress = Signal(float)
+    status_changed = Signal(str)
     finished_segments = Signal(list, object)
     failed = Signal(str)
     cancelled = Signal()
@@ -73,6 +74,7 @@ class TranscriptionWorker(QThread):
                 language=self.language,
                 progress_callback=self.progress.emit,
                 cancel_event=self.cancel_event,
+                status_callback=self.status_changed.emit,
             )
             if self.mode == "tiktok":
                 segmented = segment_tiktok(raw_segments)
@@ -301,8 +303,8 @@ class MainWindow(QMainWindow):
         if self._worker is not None and self._worker.isRunning():
             return
 
-        self.progress_bar.setValue(0)
-        self.lbl_status.setText("Transcribiendo...")
+        self.progress_bar.setRange(0, 0)
+        self.lbl_status.setText("Preparando transcripción...")
         self.btn_transcribe.setEnabled(False)
         self.btn_cancel.setEnabled(True)
 
@@ -314,6 +316,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         self._worker.progress.connect(self._on_transcription_progress)
+        self._worker.status_changed.connect(self.lbl_status.setText)
         self._worker.finished_segments.connect(self._on_transcription_finished)
         self._worker.failed.connect(self._on_transcription_failed)
         self._worker.cancelled.connect(self._on_transcription_cancelled)
@@ -418,25 +421,33 @@ class MainWindow(QMainWindow):
         self.btn_cancel.setEnabled(False)
 
     def _on_transcription_progress(self, value: float) -> None:
-        self.progress_bar.setValue(int(round(value * 100)))
+        if value > 0.0 and self.progress_bar.maximum() == 0:
+            self.progress_bar.setRange(0, 100)
+        if self.progress_bar.maximum() > 0:
+            self.progress_bar.setValue(int(round(value * 100)))
 
     def _on_transcription_finished(self, segments: list[Segment], detected_lang: str | None) -> None:
         self.project.segments = segments
         if detected_lang:
             self.project.language = detected_lang
         self.subtitle_list.set_segments(segments)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         self.lbl_status.setText(f"Transcripción completada ({len(segments)} subtítulos)")
         self.btn_transcribe.setEnabled(True)
         self.btn_cancel.setEnabled(False)
 
     def _on_transcription_failed(self, message: str) -> None:
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
         self.lbl_status.setText("Error en transcripción")
         self.btn_transcribe.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         QMessageBox.critical(self, "Error", message)
 
     def _on_transcription_cancelled(self) -> None:
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
         self.lbl_status.setText("Transcripción cancelada")
         self.btn_transcribe.setEnabled(True)
         self.btn_cancel.setEnabled(False)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -116,6 +118,22 @@ def extract_audio_wav(
     return output_wav
 
 
+def _cuda_runtime_available() -> bool:
+    """Verifica si CUDA y cuBLAS 12 están disponibles en el sistema."""
+    try:
+        if ctranslate2.get_cuda_device_count() <= 0:
+            return False
+    except Exception:
+        return False
+
+    if sys.platform == "win32":
+        try:
+            ctypes.WinDLL("cublas64_12.dll")
+        except OSError:
+            return False
+    return True
+
+
 def _select_device_and_compute(device: str) -> tuple[str, str]:
     """Determina dispositivo y tipo de cómputo (int8 en CPU, float16 en GPU NVIDIA)."""
     if device == "cuda":
@@ -123,12 +141,7 @@ def _select_device_and_compute(device: str) -> tuple[str, str]:
     if device == "cpu":
         return "cpu", "int8"
 
-    try:
-        cuda_count = ctranslate2.get_cuda_device_count()
-    except Exception:
-        cuda_count = 0
-
-    if cuda_count > 0:
+    if _cuda_runtime_available():
         return "cuda", "float16"
     return "cpu", "int8"
 
@@ -153,8 +166,13 @@ def _run_whisper_pass(
     language: str | None,
     progress_callback: Callable[[float], None] | None,
     cancel_event: threading.Event | None,
+    status_callback: Callable[[str], None] | None = None,
 ) -> tuple[list[Segment], str | None]:
     """Carga el modelo Whisper y ejecuta la transcripción sobre el array PCM."""
+    if status_callback is not None:
+        status_callback(
+            f"Cargando/descargando modelo '{model_size}' ({resolved_device}/{compute_type})..."
+        )
     try:
         model = WhisperModel(model_size, device=resolved_device, compute_type=compute_type)
     except Exception as exc:
@@ -164,6 +182,8 @@ def _run_whisper_pass(
 
     if progress_callback is not None:
         progress_callback(0.0)
+    if status_callback is not None:
+        status_callback("Transcribiendo audio...")
 
     segments_iter, info = model.transcribe(
         audio_array,
@@ -229,6 +249,7 @@ def transcribe_audio(
     progress_callback: Callable[[float], None] | None = None,
     cancel_event: threading.Event | None = None,
     ffmpeg_path: Path | None = None,
+    status_callback: Callable[[str], None] | None = None,
 ) -> tuple[list[Segment], str | None]:
     """Transcribe un archivo de audio o video a segmentos con timestamps por palabra."""
     if not audio_path.exists() or not audio_path.is_file():
@@ -246,6 +267,8 @@ def transcribe_audio(
 
     with tempfile.TemporaryDirectory(prefix="sub_wav_") as tmp_dir:
         wav_path = Path(tmp_dir) / "audio_16k.wav"
+        if status_callback is not None:
+            status_callback("Extrayendo audio con FFmpeg...")
         extract_audio_wav(audio_path, wav_path, ffmpeg_path=ffmpeg_path)
 
         if cancel_event is not None and cancel_event.is_set():
@@ -261,6 +284,7 @@ def transcribe_audio(
                 language=language,
                 progress_callback=progress_callback,
                 cancel_event=cancel_event,
+                status_callback=status_callback,
             )
         except RuntimeError as exc:
             if device == "auto" and resolved_device == "cuda":
@@ -272,5 +296,6 @@ def transcribe_audio(
                     language=language,
                     progress_callback=progress_callback,
                     cancel_event=cancel_event,
+                    status_callback=status_callback,
                 )
             raise ModeloNoDisponibleError(f"Error durante la transcripción: {exc}") from exc

@@ -68,11 +68,13 @@ def test_transcribe_cancelacion_inmediata() -> None:
 def test_transcribe_audio_real_con_progreso() -> None:
     """Transcribe tests/fixtures/audio_limpio.wav y valida tiempos en ms enteros."""
     progresos: list[float] = []
+    estados: list[str] = []
     segments, idioma = transcribe_audio(
         FIXTURE_LIMPIO,
         model_size="tiny",
         language="es",
         progress_callback=progresos.append,
+        status_callback=estados.append,
     )
 
     assert len(segments) >= 1
@@ -80,6 +82,7 @@ def test_transcribe_audio_real_con_progreso() -> None:
     assert progresos[0] == 0.0
     assert progresos[-1] == 1.0
     assert all(0.0 <= p <= 1.0 for p in progresos)
+    assert len(estados) >= 3
 
     for seg in segments:
         assert isinstance(seg.start_ms, int)
