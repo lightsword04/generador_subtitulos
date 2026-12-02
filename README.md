@@ -63,8 +63,8 @@ flowchart TD
 
 ### 2. Clonar y crear entorno virtual
 ```powershell
-git clone <url-del-repositorio>
-cd Generador_Subtitulos
+git clone https://github.com/lightsword04/generador_subtitulos.git
+cd generador_subtitulos
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
