@@ -1,4 +1,4 @@
-﻿# Script de compilación e instalador para Windows (T14)
+# Script de compilación e instalador para Windows (T14)
 $ErrorActionPreference = "Stop"
 
 Write-Host "1/2 Compilando ejecutable con PyInstaller..." -ForegroundColor Cyan
