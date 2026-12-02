@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +36,10 @@ def run_ffmpeg_with_progress(
     if progress_callback is not None:
         progress_callback(0.0)
 
+    popen_kwargs: dict[str, object] = {}
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -44,6 +49,7 @@ def run_ffmpeg_with_progress(
             text=True,
             encoding="utf-8",
             errors="replace",
+            **popen_kwargs,
         )
     except OSError as exc:
         raise RenderError(f"No se pudo iniciar FFmpeg: {exc}") from exc
@@ -201,6 +207,10 @@ def render_preview_frame(
             str(output_png),
         ]
 
+    run_kwargs: dict[str, object] = {}
+    if sys.platform == "win32":
+        run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
     try:
         res = subprocess.run(
             cmd,
@@ -210,6 +220,7 @@ def render_preview_frame(
             encoding="utf-8",
             errors="replace",
             check=False,
+            **run_kwargs,
         )
     except OSError as exc:
         raise RenderError(f"Error al ejecutar FFmpeg para vista previa: {exc}") from exc

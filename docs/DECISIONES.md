@@ -32,3 +32,11 @@
 - **Plan B documentado:**
   - Si se requieren animaciones/estilos nativos de Resolve sobre texto editable: importar el `.srt` (o `.fcpxml`), convertir/diseñar un **Text+** base con el estilo deseado y aplicar **Paste Attributes** sobre el resto de títulos; para fidelidad exacta 1:1 de estilos/efectos TikTok, usar el **overlay ProRes 4444 con canal alpha** (`renderers/overlay_alpha.py`).
 
+## Empaquetado e Instalador Windows (T14)
+
+- **Dependencia añadida:** `pyinstaller>=6.0` registrada en `pyproject.toml` (`[project.optional-dependencies].dev`).
+- **PyInstaller (`generador_subtitulos.spec`):** modo carpeta (`onedir`, `console=False`) incluyendo `bin/ffmpeg/bin/ffmpeg.exe`, `bin/ffmpeg/bin/ffprobe.exe`, `styles/presets/` y los binarios/datos de `faster_whisper`, `ctranslate2`, `onnxruntime` y `pysubs2`.
+- **Rutas en ejecutable (`sys._MEIPASS`):** `core/transcriber.py` y `styles/style_engine.py` resuelven recursos incluidos desde `sys._MEIPASS`. Los presets creados por el usuario cuando la app corre instalada se guardan en `%USERPROFILE%\.generador_subtitulos\presets\` para evitar problemas de permisos de escritura.
+- **Instalador (`installer.iss` + `build.ps1`):** generado con **Inno Setup 6** (`dist/GeneradorSubtitulos_Setup.exe`), instalable sin privilegios de administrador (`PrivilegesRequired=lowest`) con acceso directo y desinstalador.
+
+

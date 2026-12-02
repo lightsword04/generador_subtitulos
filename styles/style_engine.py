@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pysubs2
@@ -13,8 +14,17 @@ from core.models import EffectRef, Style
 
 
 def _presets_dir() -> Path:
-    """Devuelve la ruta al directorio de presets JSON."""
+    """Devuelve la ruta al directorio de presets incluidos (soporta sys._MEIPASS)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / "styles" / "presets"
     return Path(__file__).resolve().parent / "presets"
+
+
+def _user_presets_dir() -> Path:
+    """Devuelve la carpeta escribible de presets del usuario cuando corre empaquetado."""
+    if getattr(sys, "frozen", False):
+        return Path.home() / ".generador_subtitulos" / "presets"
+    return _presets_dir()
 
 
 def parse_hex_rgba(hex_color: str, default_alpha: int = 0) -> tuple[int, int, int, int]:
@@ -61,11 +71,15 @@ def _sanitize_preset_name(name: str) -> str:
 
 
 def list_presets(presets_dir: Path | None = None) -> list[str]:
-    """Lista los nombres de presets disponibles en styles/presets/."""
-    presets_path = presets_dir or _presets_dir()
-    if not presets_path.exists():
-        return []
-    return sorted(p.stem for p in presets_path.glob("*.json"))
+    """Lista los nombres de presets disponibles (usuario + incluidos)."""
+    if presets_dir is not None:
+        return sorted(p.stem for p in presets_dir.glob("*.json")) if presets_dir.exists() else []
+
+    names: set[str] = set()
+    for folder in (_presets_dir(), _user_presets_dir()):
+        if folder.exists():
+            names.update(p.stem for p in folder.glob("*.json"))
+    return sorted(names)
 
 
 def load_preset_bundle(
@@ -73,8 +87,11 @@ def load_preset_bundle(
     presets_dir: Path | None = None,
 ) -> tuple[Style, EffectRef, EffectRef]:
     """Carga un preset completo (Style + effect_in + effect_out) desde JSON."""
-    base_dir = presets_dir or _presets_dir()
-    preset_file = base_dir / f"{name}.json"
+    if presets_dir is not None:
+        preset_file = presets_dir / f"{name}.json"
+    else:
+        user_file = _user_presets_dir() / f"{name}.json"
+        preset_file = user_file if user_file.exists() else (_presets_dir() / f"{name}.json")
     if not preset_file.exists():
         raise ArchivoNoEncontradoError(f"No se encontró el preset de estilo: {name}")
     data = json.loads(preset_file.read_text(encoding="utf-8"))
@@ -101,7 +118,7 @@ def save_preset(
 ) -> Path:
     """Guarda un preset completo (estilo + efectos de entrada/salida) en JSON."""
     slug = _sanitize_preset_name(name)
-    base_dir = presets_dir or _presets_dir()
+    base_dir = presets_dir or _user_presets_dir()
     base_dir.mkdir(parents=True, exist_ok=True)
     target_file = base_dir / f"{slug}.json"
 
@@ -118,7 +135,7 @@ def save_preset(
 
 def delete_preset(name: str, presets_dir: Path | None = None) -> None:
     """Elimina un preset JSON existente."""
-    base_dir = presets_dir or _presets_dir()
+    base_dir = presets_dir or _user_presets_dir()
     preset_file = base_dir / f"{name}.json"
     if not preset_file.exists():
         raise ArchivoNoEncontradoError(f"No se encontró el preset a eliminar: {name}")

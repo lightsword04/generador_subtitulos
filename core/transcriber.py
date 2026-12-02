@@ -28,7 +28,9 @@ MODELOS_SOPORTADOS: tuple[str, ...] = ("tiny", "base", "small", "medium", "large
 
 
 def _project_root() -> Path:
-    """Devuelve la raíz del repositorio relativa a este módulo."""
+    """Devuelve la raíz del repositorio o sys._MEIPASS cuando corre empaquetado."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
     return Path(__file__).resolve().parent.parent
 
 
@@ -99,14 +101,20 @@ def extract_audio_wav(
         str(output_wav),
     ]
 
+    run_kwargs: dict[str, object] = {}
+    if sys.platform == "win32":
+        run_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
     try:
         resultado = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             check=False,
+            **run_kwargs,
         )
     except OSError as exc:
         raise FFmpegNoDisponibleError(f"Error al ejecutar FFmpeg: {exc}") from exc
